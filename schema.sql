@@ -74,3 +74,10 @@ INSERT OR IGNORE INTO products (id, name, category, price, stock, description, i
   (12, 'Khay cuốn mẫu',                   'phu-kien-khac',110000, 18, 'Sản phẩm mẫu — sửa tên, giá và ảnh trong Quản trị.', 1, 12),
   (13, 'Hộp bảo quản độ ẩm mẫu',          've-sinh',      260000, 8,  'Sản phẩm mẫu — sửa tên, giá và ảnh trong Quản trị.', 1, 13),
   (14, 'Thuốc lá (mẫu — chưa bán)',       'thuoc-la',     NULL,   0,  'Mục mẫu: chưa có giá và tồn kho, không đặt được. Chỉ bán cho người đủ 18 tuổi theo quy định pháp luật.', 1, 99);
+
+-- Index hỗ trợ lọc/tìm kiếm/tra cứu đơn
+CREATE INDEX IF NOT EXISTS idx_products_active_cat ON products(active, category, sort);
+CREATE INDEX IF NOT EXISTS idx_products_name ON products(name);
+CREATE INDEX IF NOT EXISTS idx_orders_code_phone ON orders(code, phone);
+CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status, id);
+CREATE INDEX IF NOT EXISTS idx_order_items_order ON order_items(order_id);

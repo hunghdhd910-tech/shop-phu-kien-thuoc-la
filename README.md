@@ -18,12 +18,50 @@ Chạy trên Cloudflare giống BookAff:
 
 - `worker.js` — toàn bộ web (giao diện + API) trong một file Worker.
 - `schema.sql` — bảng `products`, `orders`, `order_items`, `settings`,
-  `admin_sessions`, `rate_limits` + 14 sản phẩm ghi rõ "Mẫu"
+  `admin_sessions`, `rate_limits`, index lọc/tìm kiếm/tra cứu đơn
+  + 14 sản phẩm ghi rõ "Mẫu"
   (phụ kiện có giá mẫu để test giỏ hàng; mục thuốc lá mẫu không giá/
   không tồn kho, không đặt được).
 - `wrangler.toml` — binding `DB` (D1) và `IMAGES` (R2).
 
 ## Tính năng
+
+### SEO (chỉ tối ưu cho phụ kiện, không quảng bá thuốc lá)
+
+- Title/meta description/canonical/OG/Twitter server-rendered cho trang chủ,
+  từng danh mục phụ kiện (`/danh-muc/{id}`) và từng sản phẩm
+  (`/p/{id}-{slug}`, URL cũ `/p/{id}` tự chuyển 301 về URL chuẩn).
+- `/sitemap.xml`: trang chủ, danh mục + sản phẩm **phụ kiện** đang bán,
+  trang thông tin — không đưa thuốc lá vào sitemap.
+  `/robots.txt`: chặn `/admin`, `/api/`, `/tra-cuu-don`, danh mục thuốc lá.
+- JSON-LD: `WebSite`/`Organization`/`ItemList` (trang chủ),
+  `CollectionPage` + `BreadcrumbList` (danh mục),
+  `Product` + `Offer` giá VND/tình trạng hàng + `BreadcrumbList` (sản phẩm phụ kiện).
+- Danh mục/sản phẩm thuốc lá: `noindex`, không OG, không JSON-LD quảng bá,
+  giữ cảnh báo sức khỏe.
+- Semantic HTML, alt ảnh, lazy-load ảnh, liên kết nội bộ danh mục ↔ sản phẩm,
+  cache header cho trang/API/ảnh (ảnh R2 `immutable` 1 năm).
+
+### Bán hàng
+
+- Chi tiết sản phẩm (trang riêng + hộp chi tiết): mô tả, tồn kho, chọn số
+  lượng, thêm giỏ, sản phẩm liên quan, chia sẻ/copy link, yêu thích.
+- Sắp xếp giá tăng/giảm/mới nhất, lọc còn hàng, tìm kiếm có gợi ý,
+  trạng thái lọc giữ trên URL; yêu thích + đã xem gần đây (localStorage).
+- Giỏ hàng lưu khi tải lại trang, sửa số lượng/xóa từng món/xóa toàn bộ,
+  tạm tính; checkout validate SĐT Việt Nam, báo lỗi tiếng Việt;
+  đặt xong hiện mã đơn + tóm tắt.
+- Tra cứu đơn tại `/tra-cuu-don` bằng mã đơn + SĐT (rate-limit,
+  không lộ địa chỉ/thông tin khách).
+- Trang thông tin: `/huong-dan-mua-hang`, `/giao-hang-doi-tra`, `/faq`,
+  `/dieu-khoan`, `/bao-mat` — thông tin liên hệ shop sửa trong
+  Quản trị → Cài đặt (điện thoại/địa chỉ/giờ mở cửa), chưa nhập thì hiện
+  placeholder, không bịa thông tin.
+- Admin: thống kê nhanh (sản phẩm, đơn mới, doanh thu hoàn thành/đang chờ),
+  tìm/lọc đơn theo trạng thái, xuất CSV đơn/sản phẩm, nhân bản sản phẩm,
+  xem trước ảnh khi upload.
+
+### Nền tảng
 
 - Cổng xác minh **18+** trước khi xem/mua; cảnh báo sức khỏe thuốc lá ở
   đầu trang, danh mục thuốc lá, giỏ hàng và chân trang.
@@ -88,6 +126,9 @@ ON CONFLICT(key) DO UPDATE SET value = excluded.value;
 
 ## Việc còn thiếu
 
-- Tên shop thật (đang tạm "Cửa hàng phụ kiện", sửa trong Quản trị → Cài đặt).
+- Tên shop thật + điện thoại/địa chỉ/giờ mở cửa (đang tạm "Cửa hàng phụ kiện",
+  sửa trong Quản trị → Cài đặt; thông tin này hiện ở chân trang/trang thông tin
+  và JSON-LD Organization).
+- Kích hoạt admin lần đầu (chủ shop đặt mật khẩu qua mã kích hoạt một lần).
 - Danh sách sản phẩm thật + giá + ảnh thay cho 14 sản phẩm "Mẫu"
   (sửa trong Quản trị → Sản phẩm).
