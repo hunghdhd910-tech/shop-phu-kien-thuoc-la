@@ -1,0 +1,93 @@
+# Shop phụ kiện thuốc lá
+
+Web bán lẻ tiếng Việt, ưu tiên điện thoại, **chủ yếu bán phụ kiện thuốc lá**
+(bật lửa, gạt tàn, hộp đựng, ống điếu/tẩu, giấy cuốn, vệ sinh/bảo quản).
+Thuốc lá chỉ là danh mục phụ ở cuối. Giá hiển thị trực tiếp trên web,
+giỏ hàng + đặt hàng trực tiếp trên web (không qua Zalo).
+
+Chạy trên Cloudflare giống BookAff:
+
+| Thành phần | Tên |
+|---|---|
+| Worker | `shop-phu-kien` |
+| D1 (SQLite) | `shop-phu-kien-db` |
+| R2 (ảnh sản phẩm) | `shop-phu-kien-images` |
+| Source local | `workspace/shop-phu-kien-cloudflare/` |
+
+## File
+
+- `worker.js` — toàn bộ web (giao diện + API) trong một file Worker.
+- `schema.sql` — bảng `products`, `orders`, `order_items`, `settings`,
+  `admin_sessions`, `rate_limits` + 14 sản phẩm ghi rõ "Mẫu"
+  (phụ kiện có giá mẫu để test giỏ hàng; mục thuốc lá mẫu không giá/
+  không tồn kho, không đặt được).
+- `wrangler.toml` — binding `DB` (D1) và `IMAGES` (R2).
+
+## Tính năng
+
+- Cổng xác minh **18+** trước khi xem/mua; cảnh báo sức khỏe thuốc lá ở
+  đầu trang, danh mục thuốc lá, giỏ hàng và chân trang.
+- Tìm kiếm + lọc theo danh mục; trang chủ ("Tất cả phụ kiện") không hiện
+  danh mục thuốc lá.
+- Giỏ hàng (số lượng, tổng tiền), đặt hàng bằng form họ tên/SĐT/địa chỉ/
+  ghi chú + xác nhận đủ 18 tuổi. Server tự tính tổng tiền từ giá trong DB
+  (không tin giá client gửi), kiểm tra và trừ tồn kho phía server.
+- Quản trị tại `/admin` (chỉ chủ shop): thêm/sửa/xóa sản phẩm
+  (tên, giá, tồn kho, danh mục, ảnh upload lên R2), xem đơn và đổi trạng
+  thái đơn, đổi tên shop, đổi mật khẩu.
+- Bảo mật: escape XSS phía giao diện, prepared statements, cookie admin
+  `httpOnly; Secure; SameSite=Strict`, mật khẩu hash PBKDF2, rate-limit
+  đặt hàng/đăng nhập/kích hoạt, security headers (CSP, nosniff, DENY frame).
+
+## Kích hoạt admin lần đầu
+
+Admin **không** có mật khẩu mặc định và mã kích hoạt thật **không** nằm
+trong repo này. Khi dựng web, người dựng tạo một mã kích hoạt một lần,
+chỉ lưu **hash SHA-256** của mã vào bảng `settings`
+(khóa `admin_activation_hash`) trong D1, rồi gửi mã riêng cho chủ shop.
+
+Chủ shop vào `/admin` → mục "Kích hoạt admin lần đầu" → nhập mã kích hoạt
++ đặt mật khẩu admin (tối thiểu 8 ký tự). Kích hoạt xong mã bị xóa khỏi DB
+và không dùng lại được. Nếu mất mã trước khi kích hoạt, người dựng web tạo
+mã mới và ghi đè hash trong D1.
+
+## Deploy
+
+Cách đã dùng (giống BookAff, qua Cloudflare API bằng connector của Muse):
+tạo D1 `shop-phu-kien-db` + R2 `shop-phu-kien-images`, áp `schema.sql`
+vào D1, upload `worker.js` làm Worker `shop-phu-kien` với binding
+`DB`/`IMAGES`, bật subdomain `workers.dev`.
+
+Nếu dùng Wrangler trên máy cá nhân:
+
+```bash
+wrangler d1 execute shop-phu-kien-db --remote --file=schema.sql
+wrangler deploy
+```
+
+Sau deploy, ghi hash mã kích hoạt admin vào D1 (không commit mã thật):
+
+```sql
+INSERT INTO settings (key, value) VALUES ('admin_activation_hash', '<sha256-của-mã>')
+ON CONFLICT(key) DO UPDATE SET value = excluded.value;
+```
+
+## Lưu ý pháp lý (Việt Nam)
+
+- Chỉ bán thuốc lá cho người **đủ 18 tuổi**; nên kiểm tra giấy tờ khi giao.
+- **Quảng cáo, khuyến mại thuốc lá bị cấm** — web không chạy sale/giảm giá
+  cho thuốc lá, không nội dung hướng tới người dưới 18 tuổi.
+- **Không bán thuốc lá điện tử, thuốc lá nung nóng, shisha** (bị cấm).
+- Luật sửa đổi Luật Phòng, chống tác hại của thuốc lá (thông qua
+  21/11/2026) **cấm bán thuốc lá trên môi trường điện tử từ 1/7/2027**
+  (trừ giao dịch giữa các bên kinh doanh thuốc lá hợp pháp) và hạn chế
+  trưng bày thuốc lá trên môi trường điện tử. Cần rà soát lại danh mục
+  thuốc lá trên web trước mốc này; phụ kiện là trọng tâm của shop.
+- Kinh doanh thuốc lá bán lẻ cần giấy phép theo quy định hiện hành —
+  chủ shop tự đảm bảo điều kiện kinh doanh của mình.
+
+## Việc còn thiếu
+
+- Tên shop thật (đang tạm "Cửa hàng phụ kiện", sửa trong Quản trị → Cài đặt).
+- Danh sách sản phẩm thật + giá + ảnh thay cho 14 sản phẩm "Mẫu"
+  (sửa trong Quản trị → Sản phẩm).

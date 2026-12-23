@@ -1,0 +1,15 @@
+name = "shop-phu-kien"
+main = "worker.js"
+compatibility_date = "2025-06-01"
+workers_dev = true
+
+# Database: Cloudflare D1 (SQLite)
+[[d1_databases]]
+binding = "DB"
+database_name = "shop-phu-kien-db"
+database_id = "dec3c40b-5aed-4f55-babf-0fa9a05f43fb"
+
+# Ảnh sản phẩm: Cloudflare R2 Object Storage
+[[r2_buckets]]
+binding = "IMAGES"
+bucket_name = "shop-phu-kien-images"
