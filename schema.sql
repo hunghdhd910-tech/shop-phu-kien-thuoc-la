@@ -8,10 +8,12 @@ CREATE TABLE IF NOT EXISTS products (
   category TEXT NOT NULL,
   price INTEGER,               -- VNĐ; NULL = chưa có giá, không đặt được
   compare_price INTEGER,       -- giá gốc VNĐ (gạch ngang), NULL = không có
-  stock INTEGER NOT NULL DEFAULT 0,
+  stock INTEGER NOT NULL DEFAULT 0,  -- nháp để 0, không đặt được
   description TEXT NOT NULL DEFAULT '',
   variants TEXT NOT NULL DEFAULT '',  -- màu/loại dạng text
   fuel_status TEXT NOT NULL DEFAULT '',  -- bật lửa: co-gas|chua-gas|co-xang|chua-xang
+  segment TEXT NOT NULL DEFAULT '',      -- '' | de-thuong | co-dien-trung-nien
+  source_url TEXT NOT NULL DEFAULT '',   -- link nguồn 1688, CHỈ admin thấy
   image_key TEXT,              -- ảnh bìa, key trong R2 bucket shop-phu-kien-images
   images TEXT NOT NULL DEFAULT '[]',  -- JSON mảng key ảnh, phần tử đầu là bìa
   is_sample INTEGER NOT NULL DEFAULT 0,
@@ -95,6 +97,8 @@ INSERT OR IGNORE INTO products (id, name, category, price, stock, description, i
 -- Index hỗ trợ lọc/tìm kiếm/tra cứu đơn
 CREATE INDEX IF NOT EXISTS idx_products_active_cat ON products(active, category, sort);
 CREATE INDEX IF NOT EXISTS idx_products_name ON products(name);
+CREATE INDEX IF NOT EXISTS idx_products_segment ON products(segment, status);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_products_source_url ON products(source_url) WHERE source_url <> '';
 CREATE INDEX IF NOT EXISTS idx_orders_code_phone ON orders(code, phone);
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status, id);
 CREATE INDEX IF NOT EXISTS idx_order_items_order ON order_items(order_id);

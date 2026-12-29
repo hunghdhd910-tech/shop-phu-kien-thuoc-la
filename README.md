@@ -245,3 +245,31 @@ ON CONFLICT(key) DO UPDATE SET value = excluded.value;
 - Bật lửa có trường "đã có sẵn gas/xăng chưa" (co-gas/chua-gas/co-xang/chua-xang);
   trang chi tiết hiện tình trạng và lưu ý hàng dễ cháy có thể bị đơn vị vận
   chuyển từ chối/hạn chế tuyến; trang giao hàng cũng ghi lưu ý này.
+
+## Update 29/12/2026 (đợt 2): tách admin, og/favicon, phân khúc, 29 nháp 1688
+
+- Trang public không còn chứa markup/JS khối Quản trị (chỉ 1 H1); `/admin`
+  tách hẳn, chỉ H1 "Quản trị cửa hàng", đăng nhập/mật khẩu admin giữ nguyên.
+- Thêm `og:image` 1200×630 tự vẽ (`/og-image.png`, nhúng trong Worker) và
+  favicon (`/favicon.png`, `/favicon.ico`) cho mọi trang; sản phẩm thật có
+  ảnh riêng thì og:image dùng ảnh sản phẩm.
+- Trang chủ có ô danh mục kèm hình minh họa SVG tự vẽ và khối "Sắp ra mắt"
+  giới thiệu 2 phân khúc; không bịa giá/ngày ra mắt.
+- Phân khúc sản phẩm: `de-thuong` (Dễ thương) và `co-dien-trung-nien`
+  (Cổ điển trung niên). Khách lọc ở thanh công cụ/`?segment=...`, admin sửa
+  trong form sản phẩm. Sản phẩm mẫu cũ để trống phân khúc.
+- `source_url`: link nguồn dạng `https://detail.1688.com/offer/ID.html`,
+  CHỈ hiện trong admin (bảng sản phẩm, form, CSV admin, backup admin);
+  không vào public API/HTML/sitemap. Nhân bản sản phẩm không copy link nguồn
+  (tránh trùng unique index).
+- Thêm 29 sản phẩm NHÁP (13 gạt tàn Dễ thương, 10 gạt tàn + 6 hộp đựng
+  Cổ điển trung niên) từ danh sách 1688 Quang gửi: giá/tồn kho/ảnh để trống
+  (`stock = 0`), mô tả trống, không bịa chất
+  liệu/kích thước. Deploy không DROP/DELETE/rebuild bảng nào, giữ nguyên bảng products. Seed bằng INSERT OR IGNORE theo link nguồn nên
+  deploy lại không tạo trùng và không hồi sinh sản phẩm admin đã xóa.
+- Sản phẩm test id=15 chỉ chuyển trạng thái Ẩn (không xóa), gỡ khỏi web
+  public + sitemap; đơn hàng/cài đặt/mật khẩu admin giữ nguyên.
+- Điện thoại 360/390px: header tìm kiếm xuống hàng riêng, chữ input 16px,
+  nút bấm tối thiểu 44–48px, chip danh mục tự xuống dòng, lưới 2 cột,
+  giỏ/form/admin không tràn ngang, nút Zalo nổi không che nút đặt hàng
+  (drawer giỏ hàng nằm trên nút Zalo, trang có khoảng đệm đáy trên mobile).
