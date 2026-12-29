@@ -876,7 +876,7 @@ async function samplesHidden(env) {
   return (await getSetting(env, 'samples_hidden')) === '1';
 }
 const SORTS = {
-  // Mac dinh: luot ban 1688 giam dan, roi sao giam dan, dung thu tu dong khi hoa (chi xep hang server, khong lo public)
+  // Mac dinh: luot ban o nguon giam dan, roi danh gia giam dan (chi xep hang server, khong lo public)
   'mac-dinh': 'is_sample ASC, COALESCE(sold_1688, -1) DESC, COALESCE(rating, -1) DESC, sort ASC, id ASC',
   'gia-tang': '(price IS NULL) ASC, price ASC, id ASC',
   'gia-giam': '(price IS NULL) ASC, price DESC, id ASC',
@@ -1255,7 +1255,7 @@ function validateProduct(body) {
   const segment = SEGMENT_IDS.has(body.segment) ? body.segment : '';
   const sourceUrl = cleanStr(body.source_url, 500);
   if (sourceUrl && !/^https:\/\/detail\.1688\.com\/offer\/[0-9]+\.html$/.test(sourceUrl)) {
-    return { error: 'Link nguồn chỉ nhận dạng https://detail.1688.com/offer/ID.html (hoặc để trống).' };
+    return { error: 'Link nguồn không đúng định dạng (hoặc để trống).' };
   }
   const sort = body.sort === undefined ? 0 : toInt(body.sort);
   const numOrNull = (v) => (v === null || v === '' || v === undefined ? null : Number(v));
@@ -1264,7 +1264,7 @@ function validateProduct(body) {
   const sold1688 = numOrNull(body.sold_1688);
   if (costCny !== null && (!Number.isFinite(costCny) || costCny < 0)) return { error: 'Giá nhập CNY không hợp lệ.' };
   if (rating !== null && (!Number.isFinite(rating) || rating < 0 || rating > 5)) return { error: 'Sao không hợp lệ.' };
-  if (sold1688 !== null && (!Number.isInteger(sold1688) || sold1688 < 0)) return { error: 'Lượt bán 1688 không hợp lệ.' };
+  if (sold1688 !== null && (!Number.isInteger(sold1688) || sold1688 < 0)) return { error: 'Lượt bán ở nguồn không hợp lệ.' };
   const importNote = cleanStr(body.import_note, 300);
   if (status === 'draft' && name.length < 2) name = 'Sản phẩm nháp';
   if (name.length < 2) return { error: 'Thiếu tên sản phẩm.' };
@@ -1895,11 +1895,11 @@ __ZALO_CSS__
           <option value="de-thuong">Dễ thương</option>
           <option value="co-dien-trung-nien">Cổ điển trung niên</option>
         </select>
-        <label for="pfSourceUrl">Link nguồn 1688 (chỉ admin thấy, không hiện trên web)</label>
-        <input id="pfSourceUrl" type="url" inputmode="url" placeholder="https://detail.1688.com/offer/123456789.html">
+        <label for="pfSourceUrl">Link nguồn (chỉ admin thấy, không hiện trên web)</label>
+        <input id="pfSourceUrl" type="url" inputmode="url" placeholder="Link nguồn sản phẩm (chỉ admin thấy)">
         <label for="pfCostCny">Giá nhập (CNY, chỉ admin thấy)</label><input id="pfCostCny" type="number" min="0" step="0.01">
-        <label for="pfRating">Sao trên 1688 (chỉ admin thấy)</label><input id="pfRating" type="number" min="0" max="5" step="0.1">
-        <label for="pfSold1688">Đã bán trên 1688 (chỉ admin thấy, trống = không rõ)</label><input id="pfSold1688" type="number" min="0" step="1">
+        <label for="pfRating">Đánh giá nguồn (chỉ admin thấy)</label><input id="pfRating" type="number" min="0" max="5" step="0.1">
+        <label for="pfSold1688">Đã bán ở nguồn (chỉ admin thấy, trống = không rõ)</label><input id="pfSold1688" type="number" min="0" step="1">
         <label for="pfImportNote">Ghi chú nhập hàng (chỉ admin thấy)</label><input id="pfImportNote">
         <label for="pfPrice">Giá bán (VNĐ, đã gồm phí ship 20.000đ)</label><input id="pfPrice" type="number" min="0" step="1000">
         <label for="pfComparePrice">Giá gốc (VNĐ, để trống nếu không có)</label><input id="pfComparePrice" type="number" min="0" step="1000">
@@ -2746,11 +2746,11 @@ function loadAdminProducts(){
         : p.status === "hidden" ? "Đang ẩn"
         : (p.stock > 0 ? "Đang bán" : "Đang bán (chưa nhập tồn kho)");
       return "<tr><td><strong>" + esc(p.name) + "</strong>"
-        + (p.source_url ? '<br><a href="' + esc(p.source_url) + '" target="_blank" rel="noopener noreferrer" class="small">Link nguồn 1688 ↗</a>' : "")
+        + (p.source_url ? '<br><a href="' + esc(p.source_url) + '" target="_blank" rel="noopener noreferrer" class="small">Link nguồn ↗</a>' : "")
         + (p.cost_cny != null || p.rating != null || p.sold_1688 != null
             ? '<br><span class="small">Nhập: ' + (p.cost_cny == null ? "—" : p.cost_cny + " CNY")
               + ' · Sao: ' + (p.rating == null ? "—" : p.rating)
-              + ' · Đã bán 1688: ' + (p.sold_1688 == null ? "không rõ" : p.sold_1688) + '</span>' : "")
+              + ' · Đã bán ở nguồn: ' + (p.sold_1688 == null ? "không rõ" : p.sold_1688) + '</span>' : "")
         + (p.import_note ? '<br><span class="small">' + esc(p.import_note) + '</span>' : "")
         + "</td><td>" + esc(catName(p.category))
         + "</td><td>" + esc(p.segment_name || "—") + "</td><td>" + (p.price === null ? "—" : money(p.price))
@@ -3803,6 +3803,9 @@ function notFoundPage(url) {
     headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', ...SECURITY_HEADERS },
   });
 }
+
+
+
 
 
 

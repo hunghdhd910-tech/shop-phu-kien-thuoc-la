@@ -1,4 +1,4 @@
--- Nhập 189 sản phẩm 1688 + chế độ demo. Chỉ ADD COLUMN, không DROP/DELETE/rebuild.
+-- Thêm cột dữ liệu nguồn (admin-only) + chế độ demo. Chỉ ADD COLUMN, không DROP/DELETE/rebuild.
 ALTER TABLE products ADD COLUMN source_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE products ADD COLUMN cost_cny REAL;
 ALTER TABLE products ADD COLUMN rating REAL;

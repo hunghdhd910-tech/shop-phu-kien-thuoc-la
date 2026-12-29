@@ -10,3 +10,16 @@ shop-backup*.json
 backup-*.json
 images189-uploaded.json
 __pycache__/
+images195-uploaded.json
+
+# Dữ liệu nguồn hàng / nhập hàng — KHÔNG đẩy lên repo công khai
+data/
+*.tsv
+*.json
+import_*.py
+deploy_import*.py
+deploy.py
+export_excel*.py
+*.xlsx
+*.xls
+*.zip
