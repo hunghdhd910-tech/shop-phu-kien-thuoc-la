@@ -2,3 +2,9 @@
 node_modules/
 *.log
 .dev.vars
+.env
+.env.*
+*.pem
+*.key
+shop-backup*.json
+backup-*.json

@@ -13,3 +13,7 @@ database_id = "dec3c40b-5aed-4f55-babf-0fa9a05f43fb"
 [[r2_buckets]]
 binding = "IMAGES"
 bucket_name = "shop-phu-kien-images"
+
+# Backup D1 hằng tuần vào R2 (prefix backups/, giữ 8 bản)
+[triggers]
+crons = ["0 3 * * 1"]
