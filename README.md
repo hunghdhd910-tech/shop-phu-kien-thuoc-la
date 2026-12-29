@@ -19,9 +19,10 @@ Chạy trên Cloudflare giống BookAff:
 - `worker.js` — toàn bộ web (giao diện + API) trong một file Worker.
 - `schema.sql` — bảng `products`, `orders`, `order_items`, `settings`,
   `admin_sessions`, `rate_limits`, index lọc/tìm kiếm/tra cứu đơn
-  + 14 sản phẩm ghi rõ "Mẫu"
-  (phụ kiện có giá mẫu để test giỏ hàng; mục thuốc lá mẫu không giá/
-  không tồn kho, không đặt được).
+  + 14 sản phẩm ghi rõ "Mẫu" (chỉ xem trước giao diện: không đặt hàng
+  được ở cả giao diện lẫn API, không vào sitemap, trang chi tiết
+  `noindex` và không có JSON-LD Product/Offer; mục thuốc lá mẫu
+  không giá/không tồn kho).
 - `wrangler.toml` — binding `DB` (D1) và `IMAGES` (R2).
 
 ## Tính năng
@@ -31,8 +32,11 @@ Chạy trên Cloudflare giống BookAff:
 - Title/meta description/canonical/OG/Twitter server-rendered cho trang chủ,
   từng danh mục phụ kiện (`/danh-muc/{id}`) và từng sản phẩm
   (`/p/{id}-{slug}`, URL cũ `/p/{id}` tự chuyển 301 về URL chuẩn).
-- `/sitemap.xml`: trang chủ, danh mục + sản phẩm **phụ kiện** đang bán,
-  trang thông tin — không đưa thuốc lá vào sitemap.
+- `/sitemap.xml`: trang chủ, danh mục + sản phẩm **phụ kiện thật** đang bán,
+  trang thông tin — không đưa thuốc lá và không đưa sản phẩm mẫu vào sitemap.
+  Trang chi tiết sản phẩm mẫu: `noindex` (meta + `X-Robots-Tag`), không
+  JSON-LD Product/Offer, không hiện giá mẫu; sản phẩm mẫu cũng bị loại khỏi
+  ItemList/noscript ở trang chủ và trang danh mục.
   `/robots.txt`: chặn `/admin`, `/api/`, `/tra-cuu-don`, danh mục thuốc lá.
 - JSON-LD: `WebSite`/`Organization`/`ItemList` (trang chủ),
   `CollectionPage` + `BreadcrumbList` (danh mục),
@@ -44,6 +48,12 @@ Chạy trên Cloudflare giống BookAff:
 
 ### Bán hàng
 
+- Sản phẩm mẫu (`is_sample`): nút thêm giỏ/đặt hàng bị khóa với nhãn
+  "Sản phẩm mẫu — sắp khai trương", giỏ cũ chứa hàng mẫu tự bị loại kèm
+  thông báo, API đặt hàng từ chối sản phẩm mẫu kể cả khi gọi thẳng.
+  Khi shop chưa có sản phẩm thật nào đang bán (không mẫu, có giá, còn
+  tồn kho), trang chủ hiện banner "Sắp khai trương — đang xem trước";
+  banner tự ẩn khi có ít nhất 1 sản phẩm thật đang bán.
 - Chi tiết sản phẩm (trang riêng + hộp chi tiết): mô tả, tồn kho, chọn số
   lượng, thêm giỏ, sản phẩm liên quan, chia sẻ/copy link, yêu thích.
 - Sắp xếp giá tăng/giảm/mới nhất, lọc còn hàng, tìm kiếm có gợi ý,

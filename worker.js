@@ -199,7 +199,7 @@ async function handleProducts(url, env) {
   let sql = 'SELECT * FROM products WHERE active = 1';
   const binds = [];
   if (category && CAT_IDS.has(category)) { sql += ' AND category = ?'; binds.push(category); }
-  if (url.searchParams.get('in_stock') === '1') sql += ' AND stock > 0 AND price IS NOT NULL';
+  if (url.searchParams.get('in_stock') === '1') sql += ' AND stock > 0 AND price IS NOT NULL AND is_sample = 0';
   if (q) {
     const like = '%' + q.replace(/[%_\\]/g, '\\$&') + '%';
     sql += " AND (name LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\')";
@@ -226,7 +226,7 @@ async function handleSuggest(url, env) {
   if (q.length < 2) return json({ ok: true, suggestions: [] });
   const like = '%' + q.replace(/[%_\\]/g, '\\$&') + '%';
   const { results } = await env.DB.prepare(
-    "SELECT * FROM products WHERE active = 1 AND category != 'thuoc-la' AND name LIKE ? ESCAPE '\\' ORDER BY sort ASC, id ASC LIMIT 8"
+    "SELECT * FROM products WHERE active = 1 AND is_sample = 0 AND category != 'thuoc-la' AND name LIKE ? ESCAPE '\\' ORDER BY sort ASC, id ASC LIMIT 8"
   ).bind(like).all();
   return json({ ok: true, suggestions: results.map((r) => ({ id: r.id, name: r.name, price: r.price, url: productPath(r) })) });
 }
@@ -275,6 +275,7 @@ async function handleCreateOrder(request, env) {
   for (const [id, qty] of wanted) {
     const p = await env.DB.prepare('SELECT * FROM products WHERE id = ? AND active = 1').bind(id).first();
     if (!p) return err('Có sản phẩm không còn bán. Vui lòng tải lại trang.');
+    if (p.is_sample) return err('"' + p.name + '" là sản phẩm mẫu — sắp khai trương, chưa đặt hàng được.');
     if (p.price === null || p.price === undefined) return err('"' + p.name + '" chưa có giá, chưa đặt được.');
     if (p.stock < qty) return err('"' + p.name + '" chỉ còn ' + p.stock + ' sản phẩm.');
     lines.push({ p, qty });
@@ -284,7 +285,7 @@ async function handleCreateOrder(request, env) {
   // Trừ tồn kho có điều kiện; lỗi giữa chừng thì hoàn lại
   const deducted = [];
   for (const { p, qty } of lines) {
-    const res = await env.DB.prepare('UPDATE products SET stock = stock - ? WHERE id = ? AND stock >= ?')
+    const res = await env.DB.prepare('UPDATE products SET stock = stock - ? WHERE id = ? AND stock >= ? AND is_sample = 0 AND active = 1')
       .bind(qty, p.id, qty).run();
     if (!res.meta || res.meta.changes !== 1) {
       for (const d of deducted) {
@@ -530,6 +531,8 @@ header{background:var(--card);border-bottom:1px solid var(--line);position:stick
 main{max-width:1100px;margin:0 auto;padding:16px}
 .hero{background:linear-gradient(135deg,#3a2c1e,#8a5a2b);color:#fff;border-radius:16px;padding:22px;margin-bottom:16px}
 .hero h1{margin:0 0 6px;font-size:24px}.hero p{margin:0;opacity:.92}
+.prelaunch{background:#fff3d6;border:1px solid #e3c878;color:#6b4e12;border-radius:14px;padding:14px 16px;margin-bottom:16px;font-weight:700;line-height:1.5}
+.samplenote{font-size:13px;font-weight:700;color:#7a4d16;background:#f3e2c7;border-radius:8px;padding:6px 9px}
 .chips{display:flex;gap:8px;overflow-x:auto;padding:4px 0 12px;-webkit-overflow-scrolling:touch}
 .chip{white-space:nowrap;border:1px solid var(--line);background:var(--card);border-radius:999px;padding:9px 14px;min-height:40px}
 .chip.on{background:var(--accent);color:#fff;border-color:var(--accent)}
@@ -616,6 +619,7 @@ th,td{padding:9px;border-bottom:1px solid var(--line);text-align:left;font-size:
     <h1 id="heroTitle">__HERO_TITLE__</h1>
     <p id="heroDesc">__HERO_DESC__</p>
   </section>
+  __PRELAUNCH_BANNER__
   <nav class="chips" id="chips" aria-label="Danh mục phụ kiện"></nav>
   <div class="toolbar">
     <label for="sortSel" style="font-weight:600">Sắp xếp</label>
@@ -791,7 +795,7 @@ th,td{padding:9px;border-bottom:1px solid var(--line);text-align:left;font-size:
 var INITIAL = __INITIAL_JSON__;
 var CATS = __CATEGORIES_JSON__;
 var state = { products: [], category: INITIAL.category || "all", q: "", sort: "mac-dinh",
-  inStock: false, favOnly: false, cart: {}, favs: {}, recent: [] };
+  inStock: false, favOnly: false, cart: {}, favs: {}, recent: [], cartNotice: "" };
 try { state.cart = JSON.parse(localStorage.getItem("cart") || "{}") || {}; } catch (e) { state.cart = {}; }
 try { state.favs = JSON.parse(localStorage.getItem("favs") || "{}") || {}; } catch (e) { state.favs = {}; }
 try { state.recent = JSON.parse(localStorage.getItem("recent") || "[]") || []; } catch (e) { state.recent = []; }
@@ -841,11 +845,13 @@ function renderChips(){
 }
 
 function cardHtml(p){
-  var canBuy = p.price !== null && p.price !== undefined && p.stock > 0;
+  var canBuy = !p.is_sample && p.price !== null && p.price !== undefined && p.stock > 0;
   var thumb = p.image_url
     ? '<img src="' + esc(p.image_url) + '" alt="' + esc(p.name) + '" loading="lazy" width="400" height="300">'
     : esc(catName(p.category).charAt(0));
-  var price = (p.price === null || p.price === undefined)
+  var price = p.is_sample
+    ? '<div class="samplenote">Sản phẩm mẫu — sắp khai trương</div>'
+    : (p.price === null || p.price === undefined)
     ? '<div class="noprice">Chưa có giá — chưa bán</div>'
     : '<div class="price">' + money(p.price) + '</div>';
   var fav = !!state.favs[p.id];
@@ -853,13 +859,13 @@ function cardHtml(p){
     + '<button class="fav' + (fav ? " on" : "") + '" data-fav="' + p.id + '" aria-label="'
     + (fav ? "Bỏ yêu thích " : "Yêu thích ") + esc(p.name) + '" aria-pressed="' + fav + '">' + (fav ? "♥" : "♡") + '</button></div>'
     + '<div class="cbody"><h3 class="cname" style="margin:0;font-size:15px"><a href="' + esc(p.url) + '" data-detail="' + p.id + '">'
-    + esc(p.name) + '</a>' + (p.is_sample ? ' <span class="badge">Mẫu</span>' : '') + '</h3>'
+    + esc(p.name) + '</a>' + (p.is_sample ? ' <span class="badge">Sản phẩm mẫu — sắp khai trương</span>' : '') + '</h3>'
     + '<div class="cdesc">' + esc(p.description) + '</div>' + price
-    + '<div class="stock">' + (p.stock > 0 ? "Còn " + p.stock + " sản phẩm" : "Hết hàng") + ' · '
+    + '<div class="stock">' + (p.is_sample ? "Chưa mở bán" : (p.stock > 0 ? "Còn " + p.stock + " sản phẩm" : "Hết hàng")) + ' · '
     + '<a href="/danh-muc/' + p.category + '">' + esc(catName(p.category)) + '</a></div>'
     + '<div class="cardbtns"><button class="detailbtn" data-detail="' + p.id + '">Chi tiết</button>'
     + '<button class="add" data-add="' + p.id + '"' + (canBuy ? "" : " disabled") + '>'
-    + (canBuy ? "Thêm vào giỏ" : "Chưa đặt được") + '</button></div></div></article>';
+    + (p.is_sample ? "Sản phẩm mẫu — sắp khai trương" : (canBuy ? "Thêm vào giỏ" : "Chưa đặt được")) + '</button></div></div></article>';
 }
 function renderRecent(){
   var list = state.recent.map(productById).filter(Boolean)
@@ -881,7 +887,20 @@ function renderGrid(){
   renderRecent();
 }
 
+function pruneSampleCart(){
+  var removed = [];
+  Object.keys(state.cart).forEach(function(k){
+    var p = productById(Number(k));
+    if (p && p.is_sample) { removed.push(p.name); delete state.cart[k]; }
+  });
+  if (removed.length) {
+    state.cartNotice = "Đã loại khỏi giỏ sản phẩm mẫu (sắp khai trương, chưa đặt được): " + removed.join(", ") + ".";
+    saveCart();
+  }
+  return removed;
+}
 function renderCart(){
+  pruneSampleCart();
   document.getElementById("cartCount").textContent = cartQty();
   var total = 0, html = "";
   Object.keys(state.cart).forEach(function(k){
@@ -894,10 +913,14 @@ function renderCart(){
       + '<strong>' + money((p.price || 0) * qty) + '</strong>'
       + '<button class="remove" data-remove="' + p.id + '" aria-label="Xóa ' + esc(p.name) + ' khỏi giỏ">Xóa</button></div>';
   });
-  document.getElementById("cartLines").innerHTML = (html || '<p>Giỏ hàng đang trống.</p>')
+  document.getElementById("cartLines").innerHTML =
+    (state.cartNotice ? '<p class="samplenote">' + esc(state.cartNotice) + '</p>' : '')
+    + (html || '<p>Giỏ hàng đang trống.</p>')
     + (html ? '<p style="text-align:right"><button class="remove" id="clearCart">Xóa toàn bộ giỏ</button></p>'
       + '<p class="small">Tạm tính chưa gồm phí giao hàng (shop xác nhận khi liên hệ).</p>' : '');
   document.getElementById("cartTotal").textContent = money(total);
+  var submitBtn = document.getElementById("orderSubmit");
+  if (submitBtn) submitBtn.disabled = !html;
   saveCart();
 }
 
@@ -971,6 +994,7 @@ searchInput.addEventListener("input", function(e){
 });
 function addToCart(id, qty, btn){
   var p = productById(Number(id));
+  if (!p || p.is_sample || p.price === null || p.price === undefined || p.stock <= 0) return;
   var next = (state.cart[id] || 0) + qty;
   if (p && p.stock > 0 && next > p.stock) next = p.stock;
   state.cart[id] = next; renderCart();
@@ -1007,7 +1031,7 @@ function openDetail(id){
     if (!d.ok) { body.innerHTML = "<p>" + esc(d.error || "Không tìm thấy sản phẩm.") + "</p>"; return; }
     var p = d.product;
     if (!productById(p.id)) state.products.push(p);
-    var canBuy = p.price !== null && p.price !== undefined && p.stock > 0;
+    var canBuy = !p.is_sample && p.price !== null && p.price !== undefined && p.stock > 0;
     var fav = !!state.favs[p.id];
     body.innerHTML =
       '<nav class="crumb" aria-label="Đường dẫn"><a href="/">Trang chủ</a> › '
@@ -1016,18 +1040,20 @@ function openDetail(id){
           ? '<img src="' + esc(p.image_url) + '" alt="' + esc(p.name) + '" width="600" height="450">'
           : esc(catName(p.category).charAt(0))) + '</div>'
       + '<h2 id="detailName" style="margin:0 0 8px">' + esc(p.name)
-      + (p.is_sample ? ' <span class="badge">Mẫu</span>' : '') + '</h2>'
+      + (p.is_sample ? ' <span class="badge">Sản phẩm mẫu — sắp khai trương</span>' : '') + '</h2>'
       + (p.category === "thuoc-la" ? '<p class="small">⚠ Cảnh báo: Thuốc lá có hại cho sức khỏe. Chỉ bán cho người đủ 18 tuổi.</p>' : '')
       + '<p style="line-height:1.6">' + esc(p.description || "Chưa có mô tả chi tiết.") + '</p>'
-      + (canBuy || (p.price !== null && p.price !== undefined)
+      + (p.is_sample
+          ? '<div class="samplenote">Sản phẩm mẫu — sắp khai trương, chưa mở bán. Giá và tồn kho hiển thị khi shop cập nhật hàng thật.</div>'
+          : ((p.price !== null && p.price !== undefined)
           ? '<div class="price" style="font-size:22px">' + money(p.price) + '</div>'
-          : '<div class="noprice">Chưa có giá — chưa bán</div>')
-      + '<p class="stock">' + (p.stock > 0 ? "Còn " + p.stock + " sản phẩm" : "Hết hàng") + '</p>'
+          : '<div class="noprice">Chưa có giá — chưa bán</div>'))
+      + '<p class="stock">' + (p.is_sample ? "Chưa mở bán" : (p.stock > 0 ? "Còn " + p.stock + " sản phẩm" : "Hết hàng")) + '</p>'
       + '<div class="qty" style="margin:12px 0"><span style="font-weight:600;margin-right:4px">Số lượng</span>'
       + '<button id="dqDec" aria-label="Giảm số lượng">−</button><span id="dqVal">1</span>'
       + '<button id="dqInc" aria-label="Tăng số lượng">+</button></div>'
       + '<button class="submit" id="detailAdd"' + (canBuy ? "" : " disabled") + '>'
-      + (canBuy ? "Thêm vào giỏ" : "Chưa đặt được") + '</button>'
+      + (p.is_sample ? "Sản phẩm mẫu — sắp khai trương" : (canBuy ? "Thêm vào giỏ" : "Chưa đặt được")) + '</button>'
       + '<div style="display:flex;gap:8px;margin-top:10px">'
       + '<button class="detailbtn" id="detailFav" style="flex:1">' + (fav ? "♥ Đã yêu thích" : "♡ Yêu thích") + '</button>'
       + '<button class="detailbtn" id="detailShare" style="flex:1">Chia sẻ / copy link</button></div>'
@@ -1081,6 +1107,13 @@ function showMsg(id, text, ok){
 }
 document.getElementById("orderForm").addEventListener("submit", function(e){
   e.preventDefault();
+  var removedSamples = pruneSampleCart();
+  if (removedSamples.length) {
+    renderCart();
+    showMsg("orderMsg", "Đã loại khỏi giỏ sản phẩm mẫu (sắp khai trương, chưa đặt được): "
+      + removedSamples.join(", ") + ". Vui lòng kiểm tra lại giỏ rồi bấm Đặt hàng.", false);
+    return;
+  }
   var items = Object.keys(state.cart).map(function(k){ return { id: Number(k), qty: state.cart[k] }; });
   if (!items.length) { showMsg("orderMsg", "Giỏ hàng đang trống.", false); return; }
   var custName = document.getElementById("oName").value.trim();
@@ -1404,6 +1437,8 @@ async function shopPage(env, url, opts = {}) {
   const product = opts.product || null;
   const category = opts.category || (product ? product.category : 'all');
   const isTobacco = category === 'thuoc-la';
+  const isSample = !!(product && product.is_sample);
+  let prelaunchBanner = '';
   let title, desc, canonical, jsonld = [], heroTitle, heroDesc, ssrLinks = '';
   let cache = 'public, max-age=300, s-maxage=600, stale-while-revalidate=86400';
   let image = null;
@@ -1425,6 +1460,15 @@ async function shopPage(env, url, opts = {}) {
       title = product.name + ' | ' + shop;
       desc = HEALTH_WARNING;
       cache = 'no-store';
+    } else if (isSample) {
+      title = product.name + ' | ' + shop;
+      desc = 'Sản phẩm mẫu — sắp khai trương, chưa mở bán. Chỉ dành cho người đủ 18 tuổi.';
+      cache = 'no-store';
+      jsonld = [breadcrumbLd(origin, [
+        { name: 'Trang chủ', path: '/' },
+        { name: catOf(product.category).name, path: categoryPath(product.category) },
+        { name: product.name, path: productPath(product) },
+      ])];
     } else {
       title = product.name + ' | ' + shop;
       desc = (product.description || catOf(product.category).desc || product.name)
@@ -1464,7 +1508,7 @@ async function shopPage(env, url, opts = {}) {
       desc = cat.desc + ' Chỉ dành cho người đủ 18 tuổi.';
       heroDesc = cat.desc;
       const { results } = await env.DB.prepare(
-        'SELECT * FROM products WHERE active = 1 AND category = ? ORDER BY sort ASC, id ASC LIMIT 50'
+        'SELECT * FROM products WHERE active = 1 AND is_sample = 0 AND category = ? ORDER BY sort ASC, id ASC LIMIT 50'
       ).bind(category).all();
       jsonld = [{
         '@context': 'https://schema.org', '@type': 'CollectionPage',
@@ -1491,8 +1535,16 @@ async function shopPage(env, url, opts = {}) {
     heroTitle = 'Phụ kiện thuốc lá';
     heroDesc = 'Bật lửa, gạt tàn, hộp đựng, tẩu, giấy cuốn và phụ kiện bảo quản — giá hiện rõ, đặt hàng ngay trên web.';
     const { results } = await env.DB.prepare(
-      "SELECT * FROM products WHERE active = 1 AND category != 'thuoc-la' ORDER BY sort ASC, id ASC LIMIT 50"
+      "SELECT * FROM products WHERE active = 1 AND is_sample = 0 AND category != 'thuoc-la' ORDER BY sort ASC, id ASC LIMIT 50"
     ).all();
+    const realRow = await env.DB.prepare(
+      'SELECT COUNT(*) AS n FROM products WHERE active = 1 AND is_sample = 0 AND price IS NOT NULL AND stock > 0'
+    ).first();
+    if (!realRow || !realRow.n) {
+      prelaunchBanner = '<div class="prelaunch" role="note">Sắp khai trương — đang xem trước. '
+        + 'Sản phẩm ghi “Mẫu” chỉ để xem giao diện, chưa mở bán và không đặt hàng được. '
+        + 'Shop sẽ cập nhật hàng thật, giá thật và ảnh thật khi khai trương.</div>';
+    }
     jsonld = [
       { '@context': 'https://schema.org', '@type': 'WebSite', name: shop, url: origin + '/',
         inLanguage: 'vi-VN' },
@@ -1515,8 +1567,8 @@ async function shopPage(env, url, opts = {}) {
   const body = fillTemplate({
     __SEO_HEAD__: seoHead({
       title, desc, canonical, shopName: shop, image,
-      ogType: product && !isTobacco ? 'product' : 'website',
-      noindex: !!opts.admin || isTobacco, jsonld,
+      ogType: product && !isTobacco && !isSample ? 'product' : 'website',
+      noindex: !!opts.admin || isTobacco || isSample, jsonld,
     }),
     __CATEGORIES_JSON__: JSON.stringify(CATEGORIES).replace(/</g, '\\u003c'),
     __INITIAL_JSON__: JSON.stringify({
@@ -1527,12 +1579,13 @@ async function shopPage(env, url, opts = {}) {
     __HERO_TITLE__: escHtml(heroTitle),
     __HERO_DESC__: escHtml(heroDesc),
     __SSR_LINKS__: ssrLinks,
+    __PRELAUNCH_BANNER__: prelaunchBanner,
     __SHOP_INFO_LINE__: escHtml(shopInfoLine(info)),
   });
   const headers = {
     'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': cache, ...SECURITY_HEADERS,
   };
-  if (opts.admin || isTobacco) headers['X-Robots-Tag'] = 'noindex, nofollow';
+  if (opts.admin || isTobacco || isSample) headers['X-Robots-Tag'] = 'noindex, nofollow';
   return new Response(body, { headers });
 }
 
@@ -1580,7 +1633,8 @@ const INFO_PAGES = {
       + '<p>Không. Shop không bán thuốc lá điện tử, thuốc lá nung nóng hay shisha. '
       + 'Trọng tâm của shop là phụ kiện: bật lửa, gạt tàn, hộp đựng, tẩu, giấy cuốn và đồ bảo quản.</p>'
       + '<h2>Sản phẩm ghi "Mẫu" là gì?</h2>'
-      + '<p>Đó là sản phẩm mẫu để xem giao diện trong lúc shop cập nhật danh sách hàng thật, giá thật và ảnh thật.</p>'
+      + '<p>Đó là sản phẩm mẫu để xem giao diện trong lúc shop sắp khai trương: chưa mở bán, không đặt hàng được. '
+      + 'Shop sẽ cập nhật danh sách hàng thật, giá thật và ảnh thật khi khai trương.</p>'
       + '<h2>Liên hệ shop bằng cách nào?</h2><p>' + escHtml(shopInfoLine(info)) + '</p>',
   },
   'dieu-khoan': {
@@ -1704,7 +1758,7 @@ async function lookupPage(env, url) {
 async function sitemap(env, url) {
   const origin = url.origin;
   const { results } = await env.DB.prepare(
-    "SELECT id, name, updated_at FROM products WHERE active = 1 AND category != 'thuoc-la' ORDER BY sort ASC, id ASC LIMIT 1000"
+    "SELECT id, name, updated_at FROM products WHERE active = 1 AND is_sample = 0 AND category != 'thuoc-la' ORDER BY sort ASC, id ASC LIMIT 1000"
   ).all();
   const urls = [
     { loc: origin + '/', freq: 'daily', pri: '1.0' },

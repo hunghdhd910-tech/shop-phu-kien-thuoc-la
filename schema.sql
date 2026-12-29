@@ -57,8 +57,9 @@ CREATE TABLE IF NOT EXISTS rate_limits (
 
 INSERT OR IGNORE INTO settings (key, value) VALUES ('shop_name', 'Cửa hàng phụ kiện');
 
--- 14 sản phẩm mẫu (ghi rõ "Mẫu"): phụ kiện có giá mẫu để test giỏ hàng;
--- mục thuốc lá mẫu không giá/không tồn kho, không đặt được.
+-- 14 sản phẩm mẫu (ghi rõ "Mẫu", is_sample=1): chỉ xem trước giao diện,
+-- không đặt hàng được (UI + API), không vào sitemap, trang chi tiết noindex;
+-- mục thuốc lá mẫu không giá/không tồn kho.
 INSERT OR IGNORE INTO products (id, name, category, price, stock, description, is_sample, sort) VALUES
   (1,  'Bật lửa gas mẫu',                 'bat-lua',      45000,  50, 'Sản phẩm mẫu — sửa tên, giá và ảnh trong Quản trị.', 1, 1),
   (2,  'Bật lửa xăng đá mẫu',             'bat-lua',      180000, 30, 'Sản phẩm mẫu — sửa tên, giá và ảnh trong Quản trị.', 1, 2),
