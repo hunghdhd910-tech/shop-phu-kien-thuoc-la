@@ -8,3 +8,5 @@ node_modules/
 *.key
 shop-backup*.json
 backup-*.json
+images189-uploaded.json
+__pycache__/

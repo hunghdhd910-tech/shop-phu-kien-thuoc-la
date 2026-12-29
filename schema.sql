@@ -14,6 +14,11 @@ CREATE TABLE IF NOT EXISTS products (
   fuel_status TEXT NOT NULL DEFAULT '',  -- bật lửa: co-gas|chua-gas|co-xang|chua-xang
   segment TEXT NOT NULL DEFAULT '',      -- '' | de-thuong | co-dien-trung-nien
   source_url TEXT NOT NULL DEFAULT '',   -- link nguồn 1688, CHỈ admin thấy
+  source_id TEXT NOT NULL DEFAULT '',    -- ID 1688, CHỈ admin thấy
+  cost_cny REAL,                         -- giá nhập CNY, CHỈ admin thấy
+  rating REAL,                           -- sao 1688, CHỈ admin thấy
+  sold_1688 INTEGER,                     -- đã bán 1688 (NULL = không rõ), CHỈ admin thấy
+  import_note TEXT NOT NULL DEFAULT '',  -- ghi chú nhập/bỏ qua, CHỈ admin thấy
   image_key TEXT,              -- ảnh bìa, key trong R2 bucket shop-phu-kien-images
   images TEXT NOT NULL DEFAULT '[]',  -- JSON mảng key ảnh, phần tử đầu là bìa
   is_sample INTEGER NOT NULL DEFAULT 0,

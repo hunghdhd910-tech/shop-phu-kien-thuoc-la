@@ -273,3 +273,20 @@ ON CONFLICT(key) DO UPDATE SET value = excluded.value;
   nút bấm tối thiểu 44–48px, chip danh mục tự xuống dòng, lưới 2 cột,
   giỏ/form/admin không tràn ngang, nút Zalo nổi không che nút đặt hàng
   (drawer giỏ hàng nằm trên nút Zalo, trang có khoảng đệm đáy trên mobile).
+
+
+## Nhập 189 sản phẩm 1688 (29/12/2026)
+
+- Dữ liệu gốc TSV đợt 1: `data/import-189-2026-12-29.tsv`, bản đã chuẩn bị: `data/import-189-prepared.json`.
+- `import_189_prepare.py`: parse TSV, lọc thương hiệu không rõ chính hãng (để Nháp), đặt tên VN ngắn, tải ảnh nén WebP.
+- `deploy_import189.py`: migration ADD COLUMN (`source_id`, `cost_cny`, `rating`, `sold_1688`, `import_note` — chỉ admin thấy), upsert theo `source_url`, upload Worker. Không DROP/DELETE/rebuild.
+- Kết quả: 153 sản phẩm Đang bán công khai, 36 Nháp do thương hiệu, 0 lỗi ảnh. Giá đã gồm phí ship 20.000đ.
+- Chế độ demo mặc định BẬT: banner "Bản demo, chưa nhận đơn", khóa đặt hàng UI + API; công tắc trong Admin → Cài đặt. Nhập tồn kho thật trước khi tắt demo.
+- Danh sách mặc định xếp theo lượt bán 1688, rồi sao, đúng thứ tự dòng; nút Xem thêm 24 sản phẩm/lần, ảnh lazy-load.
+
+### Đợt nhập tiếp theo (đợt 2...)
+
+1. Lưu TSV mới vào `data/` (9 cột Tab như đợt 1: ID 1688, D/C, danh mục, giá bán, giá nhập CNY, sao, đã bán, tên gốc, tên file ảnh).
+2. Chạy `python3 import_189_prepare.py data/<file-dot-moi>.tsv` — script parse theo file đầu vào, lọc thương hiệu/vape (Nháp), đặt tên/mô tả VN, tải ảnh nén WebP vào `data/images189/`, xuất `data/import-189-prepared.json`.
+3. Nhập vào D1/R2 idempotent theo ID 1688 (`source_url`): ID đã có thì cập nhật, không tạo trùng, không DROP/DELETE. Ảnh WebP upload R2 khóa `products/import189-<ID>.webp`.
+4. Sản phẩm thương hiệu bị bỏ qua/ẩn vẫn giữ trong DB (Nháp/Ẩn + lý do ở `import_note`, chỉ admin thấy) và trong Excel đối chiếu.

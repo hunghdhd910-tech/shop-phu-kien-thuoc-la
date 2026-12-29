@@ -8,7 +8,7 @@ const CATEGORIES = [
   { id: 'gat-tan', name: 'Gạt tàn', desc: 'Gạt tàn gốm, kim loại và gạt tàn để bàn gọn gàng, dễ vệ sinh.' },
   { id: 'hop-dung', name: 'Hộp đựng', desc: 'Hộp đựng kim loại, da và các mẫu hộp bảo quản tiện mang theo.' },
   { id: 'tau', name: 'Ống điếu / tẩu', desc: 'Ống điếu, tẩu gỗ và phụ kiện đi kèm cho người đủ 18 tuổi.' },
-  { id: 'giay-cuon', name: 'Giấy cuốn', desc: 'Giấy cuốn, đầu lọc và khay cuốn các loại.' },
+  { id: 'giay-cuon', name: 'Giấy cuốn / máy cuốn', desc: 'Giấy cuốn, máy cuốn thuốc lá, đầu lọc và khay cuốn các loại.' },
   { id: 've-sinh', name: 'Vệ sinh / bảo quản', desc: 'Bộ vệ sinh tẩu, hộp bảo quản độ ẩm và dụng cụ bảo quản phụ kiện.' },
   { id: 'phu-kien-khac', name: 'Phụ kiện khác', desc: 'Các phụ kiện khác: khay cuốn, dụng cụ tiện ích và đồ bảo quản.' },
   { id: 'thao-moc', name: 'Thảo mộc', desc: 'Sản phẩm thảo mộc dành cho người đủ 18 tuổi. Shop không bán thuốc lá, thuốc lá điện tử, thuốc lá nung nóng, shisha hay nicotine.' },
@@ -876,7 +876,8 @@ async function samplesHidden(env) {
   return (await getSetting(env, 'samples_hidden')) === '1';
 }
 const SORTS = {
-  'mac-dinh': 'sort ASC, id ASC',
+  // Mac dinh: luot ban 1688 giam dan, roi sao giam dan, dung thu tu dong khi hoa (chi xep hang server, khong lo public)
+  'mac-dinh': 'is_sample ASC, COALESCE(sold_1688, -1) DESC, COALESCE(rating, -1) DESC, sort ASC, id ASC',
   'gia-tang': '(price IS NULL) ASC, price ASC, id ASC',
   'gia-giam': '(price IS NULL) ASC, price DESC, id ASC',
   'moi-nhat': 'id DESC',
@@ -891,6 +892,7 @@ async function handleProducts(url, env) {
   let sql = "SELECT * FROM products WHERE active = 1 AND status = 'selling'" + (hideSamples ? ' AND is_sample = 0' : '');
   const binds = [];
   if (category && CAT_IDS.has(category)) { sql += ' AND category = ?'; binds.push(category); }
+  else if (category === 'all' && !q) sql += " AND category != 'thao-moc'";
   if (segment && SEGMENT_IDS.has(segment)) { sql += ' AND segment = ?'; binds.push(segment); }
   if (url.searchParams.get('in_stock') === '1') sql += ' AND stock > 0 AND price IS NOT NULL AND is_sample = 0';
   if (q) {
@@ -898,9 +900,15 @@ async function handleProducts(url, env) {
     sql += " AND (name LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\')";
     binds.push(like, like);
   }
-  sql += ' ORDER BY ' + SORTS[sort] + ' LIMIT 500';
-  const { results } = await env.DB.prepare(sql).bind(...binds).all();
-  return json({ ok: true, products: results.map(publicProduct) }, 200,
+  let limit = Number(url.searchParams.get('limit') || 24);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) limit = 24;
+  let offset = Number(url.searchParams.get('offset') || 0);
+  if (!Number.isInteger(offset) || offset < 0) offset = 0;
+  const countRow = await env.DB.prepare(sql.replace('SELECT *', 'SELECT COUNT(*) AS n')).bind(...binds).first();
+  sql += ' ORDER BY ' + SORTS[sort] + ' LIMIT ? OFFSET ?';
+  const { results } = await env.DB.prepare(sql).bind(...binds, limit, offset).all();
+  return json({ ok: true, products: results.map(publicProduct),
+    total: countRow ? countRow.n : results.length, limit, offset }, 200,
     { 'Cache-Control': 'public, max-age=60' });
 }
 
@@ -951,6 +959,9 @@ async function handleOrderLookup(request, env) {
 }
 
 async function handleCreateOrder(request, env) {
+  if ((await shopInfo(env)).demo_mode) {
+    return err('Bản demo, chưa nhận đơn. Shop sẽ mở đặt hàng khi khai trương chính thức.', 403);
+  }
   if (!(await rateLimit(env, 'order:' + clientIp(request), 10, 3600))) return err('Đặt hàng quá nhiều lần, vui lòng chờ một lúc.', 429);
   const body = await readJson(request).catch(() => null);
   if (!body) return err('Dữ liệu không hợp lệ.');
@@ -1043,7 +1054,7 @@ async function handleCreateOrder(request, env) {
 async function notifyNewOrder(env, order) {
   const text = 'Đơn mới ' + order.code + '\nKhách: ' + order.name + ' — ' + order.phone
     + '\n' + order.lines.map(({ p, qty }) => '- ' + p.name + ' x' + qty).join('\n')
-    + '\nTổng: ' + order.total.toLocaleString('vi-VN') + '₫ (chưa gồm phí giao)'
+    + '\nTổng: ' + order.total.toLocaleString('vi-VN') + '₫ (giá đã gồm phí ship 20.000đ/sản phẩm)'
     + '\nShop gọi xác nhận phí và thời gian giao.';
   const jobs = [];
   const [botToken, chatId, notifyEmail] = await Promise.all([
@@ -1073,7 +1084,7 @@ async function notifyNewOrder(env, order) {
 const SHOP_SETTING_KEYS = ['shop_name', 'shop_phone', 'shop_zalo', 'shop_address', 'shop_hours',
   'shop_logo_key', 'shipping_fee', 'delivery_time', 'return_window', 'payment_methods', 'turnstile_site_key',
   'delivery_area', 'delivery_time_local', 'delivery_time_province', 'free_shipping_threshold',
-  'return_zalo', 'return_shipping_fee_policy'];
+  'return_zalo', 'return_shipping_fee_policy', 'demo_mode'];
 async function shopInfo(env) {
   const { results } = await env.DB.prepare(
     'SELECT key, value FROM settings WHERE key IN (' + SHOP_SETTING_KEYS.map(() => '?').join(',') + ')'
@@ -1095,6 +1106,7 @@ async function shopInfo(env) {
     return_window: m.return_window || '',
     payment_methods: m.payment_methods || '',
     turnstile_site_key: m.turnstile_site_key || '',
+    demo_mode: m.demo_mode !== '0', // mặc định BẬT demo, chỉ tắt khi admin đặt '0'
     delivery_area: m.delivery_area || '',
     delivery_time_local: m.delivery_time_local || '',
     delivery_time_province: m.delivery_time_province || '',
@@ -1246,6 +1258,14 @@ function validateProduct(body) {
     return { error: 'Link nguồn chỉ nhận dạng https://detail.1688.com/offer/ID.html (hoặc để trống).' };
   }
   const sort = body.sort === undefined ? 0 : toInt(body.sort);
+  const numOrNull = (v) => (v === null || v === '' || v === undefined ? null : Number(v));
+  const costCny = numOrNull(body.cost_cny);
+  const rating = numOrNull(body.rating);
+  const sold1688 = numOrNull(body.sold_1688);
+  if (costCny !== null && (!Number.isFinite(costCny) || costCny < 0)) return { error: 'Giá nhập CNY không hợp lệ.' };
+  if (rating !== null && (!Number.isFinite(rating) || rating < 0 || rating > 5)) return { error: 'Sao không hợp lệ.' };
+  if (sold1688 !== null && (!Number.isInteger(sold1688) || sold1688 < 0)) return { error: 'Lượt bán 1688 không hợp lệ.' };
+  const importNote = cleanStr(body.import_note, 300);
   if (status === 'draft' && name.length < 2) name = 'Sản phẩm nháp';
   if (name.length < 2) return { error: 'Thiếu tên sản phẩm.' };
   if (!CAT_IDS.has(category)) return { error: 'Thiếu hoặc sai danh mục sản phẩm.' };
@@ -1265,6 +1285,7 @@ function validateProduct(body) {
     if (!imageKeys.length) return { error: 'Muốn Đang bán phải có ít nhất 1 ảnh. Lưu Nháp nếu chưa có ảnh.' };
   }
   return { name, category, description, variants, fuelStatus, price, comparePrice, stock, sort, segment, sourceUrl,
+           costCny, rating, sold1688, importNote,
            imageKey: cover, imageKeys, status,
            isSample: body.is_sample ? 1 : 0, active: status === 'selling' ? 1 : 0 };
 }
@@ -1451,6 +1472,7 @@ async function handleAdmin(request, env, url) {
     if (body.clear_telegram_token) {
       await env.DB.prepare("DELETE FROM settings WHERE key = 'admin_telegram_bot_token'").run();
     }
+    if (body.demo_mode !== undefined) await setSetting(env, 'demo_mode', body.demo_mode ? '1' : '0');
     await audit(env, 'admin_settings', '', 'shop settings updated');
     return json({ ok: true, ...(await shopInfo(env)) });
   }
@@ -1464,7 +1486,7 @@ async function handleAdmin(request, env, url) {
   }
   if (path === '/api/admin/products' && method === 'GET') {
     const { results } = await env.DB.prepare('SELECT * FROM products ORDER BY sort ASC, id ASC').all();
-    return json({ ok: true, products: results.map((r) => ({ ...publicProduct(r), price: r.price, compare_price: r.compare_price, stock: r.stock, description: r.description, variants: r.variants || '', fuel_status: r.fuel_status || '', segment: r.segment || '', source_url: r.source_url || '', image_key: r.image_key, image_keys: productImages(r), active: !!r.active, status: r.status || 'selling', sort: r.sort })) });
+    return json({ ok: true, products: results.map((r) => ({ ...publicProduct(r), price: r.price, compare_price: r.compare_price, stock: r.stock, description: r.description, variants: r.variants || '', fuel_status: r.fuel_status || '', segment: r.segment || '', source_url: r.source_url || '', source_id: r.source_id || '', cost_cny: r.cost_cny, rating: r.rating, sold_1688: r.sold_1688, import_note: r.import_note || '', image_key: r.image_key, image_keys: productImages(r), active: !!r.active, status: r.status || 'selling', sort: r.sort })) });
   }
   if (path === '/api/admin/products' && method === 'POST') {
     const body = await readJson(request).catch(() => null);
@@ -1472,9 +1494,9 @@ async function handleAdmin(request, env, url) {
     const v = validateProduct(body);
     if (v.error) return err(v.error);
     const res = await env.DB.prepare(
-      'INSERT INTO products (name, category, price, compare_price, stock, description, variants, fuel_status, segment, source_url, image_key, images, is_sample, active, status, sort) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      'INSERT INTO products (name, category, price, compare_price, stock, description, variants, fuel_status, segment, source_url, cost_cny, rating, sold_1688, import_note, image_key, images, is_sample, active, status, sort) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
     ).bind(v.name, v.category, v.price, v.comparePrice, v.stock, v.description, v.variants, v.fuelStatus, v.segment, v.sourceUrl,
-      v.imageKey, JSON.stringify(v.imageKeys), v.isSample, v.active, v.status, v.sort).run();
+      v.costCny, v.rating, v.sold1688, v.importNote, v.imageKey, JSON.stringify(v.imageKeys), v.isSample, v.active, v.status, v.sort).run();
     await audit(env, 'product_create', String(res.meta.last_row_id), v.name + ' [' + v.status + ']');
     return json({ ok: true, id: res.meta.last_row_id });
   }
@@ -1485,9 +1507,9 @@ async function handleAdmin(request, env, url) {
     const v = validateProduct(body);
     if (v.error) return err(v.error);
     const res = await env.DB.prepare(
-      "UPDATE products SET name=?, category=?, price=?, compare_price=?, stock=?, description=?, variants=?, fuel_status=?, segment=?, source_url=?, image_key=?, images=?, is_sample=?, active=?, status=?, sort=?, updated_at=datetime('now') WHERE id=?"
+      "UPDATE products SET name=?, category=?, price=?, compare_price=?, stock=?, description=?, variants=?, fuel_status=?, segment=?, source_url=?, cost_cny=?, rating=?, sold_1688=?, import_note=?, image_key=?, images=?, is_sample=?, active=?, status=?, sort=?, updated_at=datetime('now') WHERE id=?"
     ).bind(v.name, v.category, v.price, v.comparePrice, v.stock, v.description, v.variants, v.fuelStatus, v.segment, v.sourceUrl,
-      v.imageKey, JSON.stringify(v.imageKeys), v.isSample, v.active, v.status, v.sort, Number(productMatch[1])).run();
+      v.costCny, v.rating, v.sold1688, v.importNote, v.imageKey, JSON.stringify(v.imageKeys), v.isSample, v.active, v.status, v.sort, Number(productMatch[1])).run();
     if (!res.meta || res.meta.changes !== 1) return err('Không tìm thấy sản phẩm.', 404);
     await audit(env, 'product_update', productMatch[1], v.name);
     return json({ ok: true });
@@ -1504,9 +1526,9 @@ async function handleAdmin(request, env, url) {
     const src = await env.DB.prepare('SELECT * FROM products WHERE id = ?').bind(Number(dupMatch[1])).first();
     if (!src) return err('Không tìm thấy sản phẩm.', 404);
     const res = await env.DB.prepare(
-      "INSERT INTO products (name, category, price, compare_price, stock, description, variants, fuel_status, segment, source_url, image_key, images, is_sample, active, status, sort) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'draft', ?)"
+      "INSERT INTO products (name, category, price, compare_price, stock, description, variants, fuel_status, segment, source_url, cost_cny, rating, sold_1688, import_note, image_key, images, is_sample, active, status, sort) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'draft', ?)"
     ).bind((src.name + ' (bản sao)').slice(0, 200), src.category, src.price, src.compare_price, src.stock,
-      src.description, src.variants, src.fuel_status, src.segment || '', '', src.image_key, src.images, src.is_sample, src.sort).run();
+      src.description, src.variants, src.fuel_status, src.segment || '', '', src.cost_cny, src.rating, src.sold_1688, src.import_note || '', src.image_key, src.images, src.is_sample, src.sort).run();
     await audit(env, 'product_duplicate', dupMatch[1], 'new=' + res.meta.last_row_id);
     return json({ ok: true, id: res.meta.last_row_id });
   }
@@ -1514,11 +1536,11 @@ async function handleAdmin(request, env, url) {
     await audit(env, 'admin_export', 'products.csv', '');
     const { results } = await env.DB.prepare('SELECT * FROM products ORDER BY sort ASC, id ASC').all();
     return csvResponse('san-pham.csv', [
-      ['id', 'ten', 'danh_muc', 'phan_khuc', 'gia_vnd', 'gia_goc_vnd', 'ton_kho', 'mo_ta', 'mau_loai', 'mau', 'trang_thai', 'url', 'link_nguon_admin'],
+      ['id', 'ten', 'danh_muc', 'phan_khuc', 'gia_vnd', 'gia_goc_vnd', 'ton_kho', 'mo_ta', 'mau_loai', 'mau', 'trang_thai', 'url', 'link_nguon_admin', 'gia_nhap_cny', 'sao', 'da_ban_1688', 'ghi_chu_nhap'],
       ...results.map((r) => [r.id, r.name, catOf(r.category).name,
         segmentOf(r.segment) ? segmentOf(r.segment).name : '', r.price == null ? '' : r.price,
         r.compare_price == null ? '' : r.compare_price, r.stock == null ? '' : r.stock, r.description, r.variants || '',
-        r.is_sample ? 'Mẫu' : '', r.status || 'selling', productPath(r), r.source_url || '']),
+        r.is_sample ? 'Mẫu' : '', r.status || 'selling', productPath(r), r.source_url || '', r.cost_cny == null ? '' : r.cost_cny, r.rating == null ? '' : r.rating, r.sold_1688 == null ? '' : r.sold_1688, r.import_note || '']),
     ]);
   }
   if (path === '/api/admin/export/orders.csv' && method === 'GET') {
@@ -1817,6 +1839,7 @@ __ZALO_CSS__
   <h2 id="gridTitle" style="font-size:19px;margin:6px 0 12px">Sản phẩm</h2>
   <section class="grid" id="grid" aria-live="polite"></section>
   <p id="empty" class="hidden">Không tìm thấy sản phẩm phù hợp.</p>
+  <div style="text-align:center;margin:18px 0 26px"><button type="button" id="loadMoreBtn" class="detailbtn hidden" style="padding:12px 28px;font-size:15px">Xem thêm sản phẩm</button></div>
   <section id="recentWrap" class="hidden">
     <h2 style="font-size:19px">Đã xem gần đây</h2>
     <div class="grid" id="recentGrid"></div>
@@ -1874,7 +1897,11 @@ __ZALO_CSS__
         </select>
         <label for="pfSourceUrl">Link nguồn 1688 (chỉ admin thấy, không hiện trên web)</label>
         <input id="pfSourceUrl" type="url" inputmode="url" placeholder="https://detail.1688.com/offer/123456789.html">
-        <label for="pfPrice">Giá bán (VNĐ)</label><input id="pfPrice" type="number" min="0" step="1000">
+        <label for="pfCostCny">Giá nhập (CNY, chỉ admin thấy)</label><input id="pfCostCny" type="number" min="0" step="0.01">
+        <label for="pfRating">Sao trên 1688 (chỉ admin thấy)</label><input id="pfRating" type="number" min="0" max="5" step="0.1">
+        <label for="pfSold1688">Đã bán trên 1688 (chỉ admin thấy, trống = không rõ)</label><input id="pfSold1688" type="number" min="0" step="1">
+        <label for="pfImportNote">Ghi chú nhập hàng (chỉ admin thấy)</label><input id="pfImportNote">
+        <label for="pfPrice">Giá bán (VNĐ, đã gồm phí ship 20.000đ)</label><input id="pfPrice" type="number" min="0" step="1000">
         <label for="pfComparePrice">Giá gốc (VNĐ, để trống nếu không có)</label><input id="pfComparePrice" type="number" min="0" step="1000">
         <label for="pfStock">Tồn kho</label><input id="pfStock" type="number" min="0" placeholder="0">
         <label for="pfVariants">Màu / loại (vd: Đen, Bạc, Vàng — khách ghi chú khi đặt)</label><input id="pfVariants">
@@ -1935,6 +1962,8 @@ __ZALO_CSS__
     </section>
     <section id="tab-settings" class="hidden">
       <form id="settingsForm"><h2>Thông tin cửa hàng</h2>
+        <label class="check" style="font-weight:700"><input type="checkbox" id="setDemoMode"> <span>Chế độ demo — hiện banner “Bản demo, chưa nhận đơn” và khóa đặt hàng</span></label>
+        <p class="small">Tắt demo chỉ khi đã nhập tồn kho thật cho sản phẩm. Khi demo bật, khách xem được sản phẩm/giá nhưng không đặt hàng được (cả nút trên web lẫn API đặt hàng đều bị khóa).</p>
         <label for="setShopName">Tên shop hiển thị trên web</label><input id="setShopName" placeholder="Vd: Shop phụ kiện ABC">
         <label for="setLogo">Logo shop (ảnh, để trống nếu giữ logo hiện tại)</label>
         <input id="setLogo" type="file" accept="image/jpeg,image/png,image/webp,image/gif">
@@ -2042,7 +2071,7 @@ __ZALO_CSS__
     <div class="total">Tổng cộng: <span id="cartTotal">0₫</span></div>
     <form id="orderForm">
       <h2>Thông tin đặt hàng</h2>
-      <p class="small">Đặt hàng trên web để nhận mã đơn. Shop sẽ gọi điện xác nhận phí giao và thời gian giao trước khi gửi.</p>
+      <p class="small">Giá đã gồm phí ship 20.000đ/sản phẩm. Đặt hàng trên web để nhận mã đơn, shop gọi điện xác nhận thời gian giao trước khi gửi.</p>
       <label for="oName">Họ tên</label><input id="oName" autocomplete="name" required>
       <label for="oPhone">Số điện thoại</label><input id="oPhone" autocomplete="tel" inputmode="tel" placeholder="09xxxxxxxx" required>
       <label for="oAddress">Địa chỉ giao hàng</label><textarea id="oAddress" rows="2" autocomplete="street-address" required></textarea>
@@ -2068,7 +2097,8 @@ __ZALO_WIDGET__
 var INITIAL = __INITIAL_JSON__;
 var CATS = __CATEGORIES_JSON__;
 var state = { products: [], category: INITIAL.category || "all", q: "", sort: "mac-dinh", segment: "",
-  inStock: false, favOnly: false, cart: {}, favs: {}, recent: [], cartNotice: "" };
+  inStock: false, favOnly: false, cart: {}, favs: {}, recent: [], cartNotice: "",
+  demo: INITIAL.demo_mode !== false, pageLimit: 24, total: 0, loadingMore: false };
 try { state.cart = JSON.parse(localStorage.getItem("cart") || "{}") || {}; } catch (e) { state.cart = {}; }
 try { state.favs = JSON.parse(localStorage.getItem("favs") || "{}") || {}; } catch (e) { state.favs = {}; }
 try { state.recent = JSON.parse(localStorage.getItem("recent") || "[]") || []; } catch (e) { state.recent = []; }
@@ -2142,7 +2172,7 @@ function renderChips(){
 }
 
 function cardHtml(p){
-  var canBuy = !p.is_sample && p.price !== null && p.price !== undefined && p.stock > 0;
+  var canBuy = !state.demo && !p.is_sample && p.price !== null && p.price !== undefined && p.stock > 0;
   var thumb = p.image_url
     ? '<img src="' + esc(p.image_url) + '" alt="' + esc(p.name) + '" loading="lazy" width="400" height="300">'
     : esc(catName(p.category).charAt(0));
@@ -2152,7 +2182,8 @@ function cardHtml(p){
     ? '<div class="noprice">Chưa có giá — chưa bán</div>'
     : '<div class="price">' + money(p.price)
       + (p.compare_price && p.compare_price > p.price
-          ? '<span class="compare">' + money(p.compare_price) + '</span>' : '') + '</div>';
+          ? '<span class="compare">' + money(p.compare_price) + '</span>' : '')
+      + '<div class="small">Giá đã gồm phí ship 20.000đ</div></div>';
   var fav = !!state.favs[p.id];
   return '<article class="card"><div class="thumb">' + thumb
     + '<button class="fav' + (fav ? " on" : "") + '" data-fav="' + p.id + '" aria-label="'
@@ -2162,11 +2193,11 @@ function cardHtml(p){
     + (p.is_sample ? '' : '<div class="cdesc">' + esc(p.description) + '</div>')
     + (p.segment_name ? '<div><span class="segbadge">' + esc(p.segment_name) + '</span></div>' : '')
     + (!p.is_sample && p.variants ? '<div class="variants">Màu/loại: ' + esc(p.variants) + '</div>' : '') + price
-    + '<div class="stock">' + (p.is_sample ? "Chưa mở bán" : (p.stock > 0 ? "Còn " + p.stock + " sản phẩm" : "Hết hàng")) + ' · '
+    + '<div class="stock">' + (p.is_sample ? "Chưa mở bán" : (state.demo ? "Bản demo — chưa nhận đơn" : (p.stock > 0 ? "Còn " + p.stock + " sản phẩm" : "Hết hàng"))) + ' · '
     + '<a href="/danh-muc/' + p.category + '">' + esc(catName(p.category)) + '</a></div>'
     + '<div class="cardbtns"><button class="detailbtn" data-detail="' + p.id + '">Chi tiết</button>'
     + '<button class="add" data-add="' + p.id + '"' + (canBuy ? "" : " disabled") + '>'
-    + (p.is_sample ? "Sắp bán" : (canBuy ? "Thêm vào giỏ" : (p.stock <= 0 ? "Hết hàng" : "Chưa đặt được"))) + '</button></div></div></article>';
+    + (p.is_sample ? "Sắp bán" : (state.demo ? "Chưa nhận đơn" : (canBuy ? "Thêm vào giỏ" : (p.stock <= 0 ? "Hết hàng" : "Chưa đặt được")))) + '</button></div></div></article>';
 }
 function renderRecent(){
   if (!document.getElementById("recentWrap")) return;
@@ -2178,11 +2209,16 @@ function renderRecent(){
 function renderGrid(){
   if (!document.getElementById("grid")) return;
   var list = state.products.filter(function(p){
-    if (state.segment && p.segment !== state.segment) return false;
     if (state.favOnly && !state.favs[p.id]) return false;
-    if (state.category === "all") return p.category !== "thao-moc";
-    return p.category === state.category;
+    return true;
   });
+  var lm = document.getElementById("loadMoreBtn");
+  if (lm) {
+    var more = !state.favOnly && state.products.length < state.total;
+    lm.classList.toggle("hidden", !more);
+    lm.disabled = state.loadingMore;
+    lm.textContent = state.loadingMore ? "Đang tải…" : "Xem thêm sản phẩm (" + state.products.length + "/" + state.total + ")";
+  }
   document.getElementById("empty").classList.toggle("hidden", list.length > 0);
   document.getElementById("empty").textContent = state.favOnly
     ? "Chưa có sản phẩm yêu thích nào. Bấm ♡ trên sản phẩm để lưu lại."
@@ -2221,23 +2257,36 @@ function renderCart(){
     (state.cartNotice ? '<p class="samplenote">' + esc(state.cartNotice) + '</p>' : '')
     + (html || '<p>Giỏ hàng đang trống.</p>')
     + (html ? '<p style="text-align:right"><button class="remove" id="clearCart">Xóa toàn bộ giỏ</button></p>'
-      + '<p class="small">Tạm tính chưa gồm phí giao hàng (shop xác nhận khi liên hệ).</p>' : '');
+      + '<p class="small">Giá đã gồm phí ship 20.000đ/sản phẩm.</p>' : '');
   document.getElementById("cartTotal").textContent = money(total);
   var submitBtn = document.getElementById("orderSubmit");
-  if (submitBtn) submitBtn.disabled = !html;
+  if (submitBtn) { submitBtn.disabled = !html || state.demo;
+    submitBtn.textContent = state.demo ? "Bản demo — chưa nhận đơn" : "Đặt hàng"; }
   saveCart();
 }
 
-function loadProducts(){
+function loadProducts(append){
+  if (state.loadingMore) return;
+  state.loadingMore = true;
   var params = new URLSearchParams();
   if (state.q) params.set("q", state.q);
   if (state.sort !== "mac-dinh") params.set("sort", state.sort);
   if (state.inStock) params.set("in_stock", "1");
   if (state.segment) params.set("segment", state.segment);
+  params.set("category", state.category || "all");
+  params.set("limit", String(state.pageLimit));
+  params.set("offset", String(append ? state.products.length : 0));
   fetch("/api/products?" + params.toString()).then(function(r){return r.json();}).then(function(d){
-    if (d.ok) { state.products = d.products; renderGrid(); renderCart(); }
-  }).catch(function(){});
+    state.loadingMore = false;
+    if (d.ok) {
+      state.total = typeof d.total === "number" ? d.total : d.products.length;
+      state.products = append ? state.products.concat(d.products) : d.products;
+      renderGrid(); renderCart();
+    }
+  }).catch(function(){ state.loadingMore = false; renderGrid(); });
 }
+var loadMoreBtnEl = document.getElementById("loadMoreBtn");
+if (loadMoreBtnEl) loadMoreBtnEl.addEventListener("click", function(){ loadProducts(true); });
 function fillSettings(d){
   SHOP = d;
   var set = function(id, v){ var el = document.getElementById(id); if (el) el.value = v == null ? "" : v; };
@@ -2250,6 +2299,7 @@ function fillSettings(d){
   set("setDeliveryProvince", d.delivery_time_province); set("setFreeThreshold", d.free_shipping_threshold);
   set("setReturnZalo", d.return_zalo); set("setReturnFee", d.return_shipping_fee_policy);
   set("setLogoKey", d.shop_logo_key);
+  var dm = document.getElementById("setDemoMode"); if (dm) dm.checked = d.demo_mode !== false;
   var pv = document.getElementById("setLogoPreview");
   if (pv && d.shop_logo_url) { pv.src = d.shop_logo_url; pv.classList.remove("hidden"); }
   if (typeof d.totp_enabled === "boolean" && typeof renderTotpState === "function") renderTotpState(d.totp_enabled);
@@ -2274,7 +2324,9 @@ function loadShop(){
       SHOP = d;
       var logo = document.getElementById("shopName");
       if (!d.shop_logo_url) logo.textContent = d.shop_name;
+      state.demo = d.demo_mode !== false;
       fillSettings(d);
+      renderGrid(); renderCart();
       maybeLoadTurnstile(d.turnstile_site_key);
     }
   }).catch(function(){});
@@ -2328,7 +2380,7 @@ var chipsEl = document.getElementById("chips");
 if (chipsEl) chipsEl.addEventListener("click", function(e){
   var b = e.target.closest("[data-cat]"); if (!b) return;
   e.preventDefault();
-  state.category = b.getAttribute("data-cat"); renderChips(); renderGrid(); syncUrl();
+  state.category = b.getAttribute("data-cat"); renderChips(); syncUrl(); loadProducts();
 });
 var sortEl = document.getElementById("sortSel");
 if (sortEl) sortEl.addEventListener("change", function(e){
@@ -2404,7 +2456,7 @@ function openDetail(id){
     if (!d.ok) { body.innerHTML = "<p>" + esc(d.error || "Không tìm thấy sản phẩm.") + "</p>"; return; }
     var p = d.product;
     if (!productById(p.id)) state.products.push(p);
-    var canBuy = !p.is_sample && p.price !== null && p.price !== undefined && p.stock > 0;
+    var canBuy = !state.demo && !p.is_sample && p.price !== null && p.price !== undefined && p.stock > 0;
     var fav = !!state.favs[p.id];
     body.innerHTML =
       '<nav class="crumb" aria-label="Đường dẫn"><a href="/">Trang chủ</a> › '
@@ -2425,7 +2477,8 @@ function openDetail(id){
           : ((p.price !== null && p.price !== undefined)
           ? '<div class="price" style="font-size:22px">' + money(p.price)
             + (p.compare_price && p.compare_price > p.price
-                ? '<span class="compare">' + money(p.compare_price) + '</span>' : '') + '</div>'
+                ? '<span class="compare">' + money(p.compare_price) + '</span>' : '')
+            + '<div class="small">Giá đã gồm phí ship 20.000đ</div></div>'
             + (p.variants ? '<p class="variants">Màu/loại: ' + esc(p.variants) + ' (ghi chú lựa chọn khi đặt hàng)</p>' : '')
             + (p.fuel_status ? '<p class="variants">' + esc({
                 "co-gas": "Đã có sẵn gas. Lưu ý: hàng dễ cháy, một số đơn vị vận chuyển có thể hạn chế tuyến giao.",
@@ -2434,12 +2487,12 @@ function openDetail(id){
                 "chua-xang": "Chưa có xăng, khách tự nạp trước khi dùng."
               }[p.fuel_status] || "") + '</p>' : '')
           : '<div class="noprice">Chưa có giá — chưa bán</div>'))
-      + '<p class="stock">' + (p.is_sample ? "Chưa mở bán" : (p.stock > 0 ? "Còn " + p.stock + " sản phẩm" : "Hết hàng")) + '</p>'
+      + '<p class="stock">' + (p.is_sample ? "Chưa mở bán" : (state.demo ? "Bản demo — chưa nhận đơn" : (p.stock > 0 ? "Còn " + p.stock + " sản phẩm" : "Hết hàng"))) + '</p>'
       + '<div class="qty" style="margin:12px 0"><span style="font-weight:600;margin-right:4px">Số lượng</span>'
       + '<button id="dqDec" aria-label="Giảm số lượng">−</button><span id="dqVal">1</span>'
       + '<button id="dqInc" aria-label="Tăng số lượng">+</button></div>'
       + '<button class="submit" id="detailAdd"' + (canBuy ? "" : " disabled") + '>'
-      + (p.is_sample ? "Sắp bán" : (canBuy ? "Thêm vào giỏ" : "Chưa đặt được")) + '</button>'
+      + (p.is_sample ? "Sắp bán" : (state.demo ? "Chưa nhận đơn" : (canBuy ? "Thêm vào giỏ" : "Chưa đặt được"))) + '</button>'
       + '<div style="display:flex;gap:8px;margin-top:10px">'
       + '<button class="detailbtn" id="detailFav" style="flex:1">' + (fav ? "♥ Đã yêu thích" : "♡ Yêu thích") + '</button>'
       + '<button class="detailbtn" id="detailShare" style="flex:1">Chia sẻ / copy link</button></div>'
@@ -2691,9 +2744,14 @@ function loadAdminProducts(){
       var st = p.is_sample ? "Mẫu — Sắp bán"
         : p.status === "draft" ? "Nháp"
         : p.status === "hidden" ? "Đang ẩn"
-        : (p.stock > 0 ? "Đang bán" : "Hết hàng");
+        : (p.stock > 0 ? "Đang bán" : "Đang bán (chưa nhập tồn kho)");
       return "<tr><td><strong>" + esc(p.name) + "</strong>"
         + (p.source_url ? '<br><a href="' + esc(p.source_url) + '" target="_blank" rel="noopener noreferrer" class="small">Link nguồn 1688 ↗</a>' : "")
+        + (p.cost_cny != null || p.rating != null || p.sold_1688 != null
+            ? '<br><span class="small">Nhập: ' + (p.cost_cny == null ? "—" : p.cost_cny + " CNY")
+              + ' · Sao: ' + (p.rating == null ? "—" : p.rating)
+              + ' · Đã bán 1688: ' + (p.sold_1688 == null ? "không rõ" : p.sold_1688) + '</span>' : "")
+        + (p.import_note ? '<br><span class="small">' + esc(p.import_note) + '</span>' : "")
         + "</td><td>" + esc(catName(p.category))
         + "</td><td>" + esc(p.segment_name || "—") + "</td><td>" + (p.price === null ? "—" : money(p.price))
         + "</td><td>" + (p.stock === null || p.stock === undefined ? "—" : p.stock) + "</td>"
@@ -2724,6 +2782,10 @@ document.getElementById("adminProducts").addEventListener("click", function(e){
     document.getElementById("pfCategory").value = p.category;
     document.getElementById("pfSegment").value = p.segment || "";
     document.getElementById("pfSourceUrl").value = p.source_url || "";
+    document.getElementById("pfCostCny").value = p.cost_cny == null ? "" : p.cost_cny;
+    document.getElementById("pfRating").value = p.rating == null ? "" : p.rating;
+    document.getElementById("pfSold1688").value = p.sold_1688 == null ? "" : p.sold_1688;
+    document.getElementById("pfImportNote").value = p.import_note || "";
     document.getElementById("pfPrice").value = p.price === null ? "" : p.price;
     document.getElementById("pfComparePrice").value = p.compare_price == null ? "" : p.compare_price;
     document.getElementById("pfStock").value = p.stock === null || p.stock === undefined ? "" : p.stock;
@@ -2797,6 +2859,10 @@ document.getElementById("productForm").addEventListener("submit", function(e){
       stock: document.getElementById("pfStock").value === "" ? 0 : Number(document.getElementById("pfStock").value),
       segment: document.getElementById("pfSegment").value,
       source_url: document.getElementById("pfSourceUrl").value.trim(),
+      cost_cny: document.getElementById("pfCostCny").value === "" ? null : Number(document.getElementById("pfCostCny").value),
+      rating: document.getElementById("pfRating").value === "" ? null : Number(document.getElementById("pfRating").value),
+      sold_1688: document.getElementById("pfSold1688").value === "" ? null : Number(document.getElementById("pfSold1688").value),
+      import_note: document.getElementById("pfImportNote").value,
       variants: document.getElementById("pfVariants").value,
       fuel_status: document.getElementById("pfFuel").value,
       description: document.getElementById("pfDesc").value,
@@ -2898,7 +2964,8 @@ document.getElementById("settingsForm").addEventListener("submit", function(e){
         telegram_bot_token: document.getElementById("setTelegramToken").value.trim(),
         telegram_chat_id: document.getElementById("setTelegramChat").value.trim(),
         clear_telegram_token: document.getElementById("clearTelegramToken").checked,
-        notify_email: document.getElementById("setNotifyEmail").value.trim()
+        notify_email: document.getElementById("setNotifyEmail").value.trim(),
+        demo_mode: document.getElementById("setDemoMode").checked
       }) })
       .then(function(r){return r.json();}).then(function(d){
         if (d.ok) {
@@ -3249,7 +3316,7 @@ async function shopPage(env, url, opts = {}) {
   const category = opts.category || (product ? product.category : 'all');
   const isSample = !!(product && product.is_sample);
   const realRow = await env.DB.prepare(
-    "SELECT COUNT(*) AS n FROM products WHERE active = 1 AND status = 'selling' AND is_sample = 0 AND price IS NOT NULL AND stock > 0"
+    "SELECT COUNT(*) AS n FROM products WHERE active = 1 AND status = 'selling' AND is_sample = 0 AND price IS NOT NULL"
   ).first();
   const hasReal = !!(realRow && realRow.n);
   const hideSamples = await samplesHidden(env);
@@ -3263,7 +3330,7 @@ async function shopPage(env, url, opts = {}) {
     desc = 'Trang quản trị cửa hàng.';
     canonical = origin + '/admin';
     heroTitle = 'Phụ kiện và thảo mộc';
-    heroDesc = 'Bật lửa, gạt tàn, hộp đựng, tẩu, giấy cuốn, phụ kiện bảo quản và thảo mộc.';
+    heroDesc = 'Bật lửa, gạt tàn, hộp đựng, tẩu, giấy cuốn / máy cuốn, phụ kiện bảo quản và thảo mộc.';
     cache = 'no-store';
   } else if (product) {
     canonical = origin + productPath(product);
@@ -3271,8 +3338,8 @@ async function shopPage(env, url, opts = {}) {
     heroDesc = isSample
       ? 'Sắp bán — sản phẩm đang được shop cập nhật.'
       : (catOf(product.category).name
-        + (product.price != null ? ' · Giá ' + fmtMoney(product.price) : '')
-        + '. Đặt hàng trên web, nhận mã đơn, shop gọi xác nhận phí và thời gian giao.');
+        + (product.price != null ? ' · Giá ' + fmtMoney(product.price) + ' (đã gồm phí ship 20.000đ)' : '')
+        + (info.demo_mode ? '. Bản demo, chưa nhận đơn.' : '. Đặt hàng trên web, nhận mã đơn, shop gọi xác nhận thời gian giao.'));
     if (isSample) {
       title = product.name + ' | ' + shop;
       desc = 'Sắp bán — shop đang cập nhật hàng thật. Chỉ dành cho người đủ 18 tuổi.';
@@ -3297,7 +3364,7 @@ async function shopPage(env, url, opts = {}) {
       if (product.price != null) {
         ld.offers = {
           '@type': 'Offer', url: canonical, priceCurrency: 'VND', price: product.price,
-          availability: product.stock > 0 ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock',
+          availability: product.stock > 0 ? 'https://schema.org/InStock' : (info.demo_mode ? 'https://schema.org/PreOrder' : 'https://schema.org/OutOfStock'),
           itemCondition: 'https://schema.org/NewCondition',
         };
       }
@@ -3313,7 +3380,7 @@ async function shopPage(env, url, opts = {}) {
     heroTitle = cat.name;
     {
       const catReal = await env.DB.prepare(
-        "SELECT COUNT(*) AS n FROM products WHERE active = 1 AND status = 'selling' AND is_sample = 0 AND price IS NOT NULL AND stock > 0 AND category = ?"
+        "SELECT COUNT(*) AS n FROM products WHERE active = 1 AND status = 'selling' AND is_sample = 0 AND price IS NOT NULL AND category = ?"
       ).bind(category).first();
       const catHasReal = !!(catReal && catReal.n);
       title = catHasReal
@@ -3322,7 +3389,7 @@ async function shopPage(env, url, opts = {}) {
       desc = cat.desc + (catHasReal ? '' : ' Sắp khai trương, đang xem trước.') + ' Chỉ dành cho người đủ 18 tuổi.';
       heroDesc = cat.desc + (catHasReal ? '' : ' Sắp bán — shop đang cập nhật hàng thật.');
       const { results } = await env.DB.prepare(
-        "SELECT * FROM products WHERE active = 1 AND status = 'selling' AND is_sample = 0 AND price IS NOT NULL AND stock > 0 AND category = ? ORDER BY sort ASC, id ASC LIMIT 50"
+        "SELECT * FROM products WHERE active = 1 AND status = 'selling' AND is_sample = 0 AND price IS NOT NULL AND category = ? ORDER BY COALESCE(sold_1688,-1) DESC, COALESCE(rating,-1) DESC, sort ASC, id ASC LIMIT 50"
       ).bind(category).all();
       jsonld = [{
         '@context': 'https://schema.org', '@type': 'CollectionPage',
@@ -3343,20 +3410,28 @@ async function shopPage(env, url, opts = {}) {
     }
   } else {
     title = shop + ' — Phụ kiện và thảo mộc: bật lửa, gạt tàn, hộp đựng, tẩu';
-    desc = hasReal
-      ? 'Shop phụ kiện và thảo mộc: bật lửa, gạt tàn, hộp đựng, ống điếu/tẩu, giấy cuốn, vệ sinh & bảo quản. '
-        + 'Giá hiện trực tiếp trên web, đặt hàng online nhận mã đơn, shop gọi xác nhận phí và thời gian giao. Chỉ dành cho người đủ 18 tuổi.'
-      : 'Shop phụ kiện và thảo mộc sắp khai trương: bật lửa, gạt tàn, hộp đựng, ống điếu/tẩu, giấy cuốn, vệ sinh & bảo quản. '
+    desc = info.demo_mode
+      ? 'Shop phụ kiện và thảo mộc: bật lửa, gạt tàn, hộp đựng, ống điếu/tẩu, giấy cuốn / máy cuốn, vệ sinh & bảo quản. '
+        + 'Giá hiện trực tiếp trên web, đã gồm phí ship 20.000đ. Bản demo, chưa nhận đơn. Chỉ dành cho người đủ 18 tuổi.'
+      : hasReal
+      ? 'Shop phụ kiện và thảo mộc: bật lửa, gạt tàn, hộp đựng, ống điếu/tẩu, giấy cuốn / máy cuốn, vệ sinh & bảo quản. '
+        + 'Giá hiện trực tiếp trên web, đặt hàng online nhận mã đơn, shop gọi xác nhận thời gian giao. Chỉ dành cho người đủ 18 tuổi.'
+      : 'Shop phụ kiện và thảo mộc sắp khai trương: bật lửa, gạt tàn, hộp đựng, ống điếu/tẩu, giấy cuốn / máy cuốn, vệ sinh & bảo quản. '
         + 'Đang xem trước danh mục, shop sẽ cập nhật hàng thật và giá thật khi khai trương. Chỉ dành cho người đủ 18 tuổi.';
     canonical = origin + '/';
     heroTitle = 'Phụ kiện và thảo mộc';
-    heroDesc = hasReal
-      ? 'Bật lửa, gạt tàn, hộp đựng, tẩu, giấy cuốn, phụ kiện bảo quản và thảo mộc — giá hiện rõ, đặt hàng trên web nhận mã đơn, shop gọi xác nhận phí và thời gian giao.'
-      : 'Bật lửa, gạt tàn, hộp đựng, tẩu, giấy cuốn, phụ kiện bảo quản và thảo mộc — sắp khai trương, đang xem trước danh mục.';
+    heroDesc = info.demo_mode
+      ? 'Bật lửa, gạt tàn, hộp đựng, tẩu, giấy cuốn / máy cuốn, phụ kiện bảo quản và thảo mộc — giá hiện rõ, đã gồm phí ship 20.000đ. Bản demo, chưa nhận đơn.'
+      : hasReal
+      ? 'Bật lửa, gạt tàn, hộp đựng, tẩu, giấy cuốn / máy cuốn, phụ kiện bảo quản và thảo mộc — giá hiện rõ, đặt hàng trên web nhận mã đơn, shop gọi xác nhận thời gian giao.'
+      : 'Bật lửa, gạt tàn, hộp đựng, tẩu, giấy cuốn / máy cuốn, phụ kiện bảo quản và thảo mộc — sắp khai trương, đang xem trước danh mục.';
     const { results } = await env.DB.prepare(
-      "SELECT * FROM products WHERE active = 1 AND status = 'selling' AND is_sample = 0 AND price IS NOT NULL AND stock > 0 AND category != 'thao-moc' ORDER BY sort ASC, id ASC LIMIT 50"
+      "SELECT * FROM products WHERE active = 1 AND status = 'selling' AND is_sample = 0 AND price IS NOT NULL AND category != 'thao-moc' ORDER BY COALESCE(sold_1688,-1) DESC, COALESCE(rating,-1) DESC, sort ASC, id ASC LIMIT 50"
     ).all();
-    if (!hasReal) {
+    if (info.demo_mode) {
+      prelaunchBanner = '<div class="prelaunch" role="note"><strong>Bản demo, chưa nhận đơn.</strong> '
+        + 'Giá đã gồm phí ship 20.000đ. Shop sẽ mở đặt hàng khi khai trương chính thức.</div>';
+    } else if (!hasReal) {
       prelaunchBanner = '<div class="prelaunch" role="note">Sắp khai trương — đang xem trước. '
         + 'Sản phẩm ghi “Sắp bán” chỉ để xem trước, chưa mở bán và không đặt hàng được. '
         + 'Shop sẽ cập nhật hàng thật, giá thật và ảnh thật khi khai trương.</div>';
@@ -3382,15 +3457,22 @@ async function shopPage(env, url, opts = {}) {
       + '</ul></noscript>';
   }
 
+  if (info.demo_mode && !opts.admin && !prelaunchBanner) {
+    prelaunchBanner = '<div class="prelaunch" role="note"><strong>Bản demo, chưa nhận đơn.</strong> '
+      + 'Giá đã gồm phí ship 20.000đ.</div>';
+  }
   const introHtml = '<section class="intro" aria-label="Giới thiệu shop">'
     + '<h2>' + (hasReal ? 'Phụ kiện và thảo mộc, giá rõ ràng' : 'Sắp khai trương — xem trước danh mục') + '</h2>'
     + '<p>Shop tập trung vào <strong>phụ kiện</strong>: <a href="/danh-muc/bat-lua">bật lửa</a>, '
     + '<a href="/danh-muc/gat-tan">gạt tàn</a>, <a href="/danh-muc/hop-dung">hộp đựng</a>, '
-    + '<a href="/danh-muc/tau">ống điếu / tẩu</a>, <a href="/danh-muc/giay-cuon">giấy cuốn</a>, '
+    + '<a href="/danh-muc/tau">ống điếu / tẩu</a>, <a href="/danh-muc/giay-cuon">giấy cuốn / máy cuốn</a>, '
     + '<a href="/danh-muc/ve-sinh">dụng cụ vệ sinh, bảo quản</a> và <a href="/danh-muc/thao-moc">thảo mộc</a>. '
-    + (hasReal
+    + (info.demo_mode
+      ? 'Giá từng sản phẩm hiện trực tiếp trên web và đã gồm phí ship 20.000đ. '
+        + 'Web đang là bản demo, chưa nhận đơn; shop sẽ mở đặt hàng khi khai trương chính thức.'
+      : hasReal
       ? 'Giá từng sản phẩm hiện trực tiếp trên web. Bạn đặt hàng trên web để nhận mã đơn, '
-        + 'shop sẽ gọi điện xác nhận phí giao và thời gian giao'
+        + 'shop sẽ gọi điện xác nhận thời gian giao'
         + (info.payment_methods ? '; cách thanh toán: ' + escHtml(info.payment_methods) : '')
         + '. Sau khi đặt, dùng mã đơn để <a href="/tra-cuu-don">tra cứu trạng thái đơn hàng</a>.'
       : 'Shop đang chuẩn bị khai trương: các sản phẩm ghi “Sắp bán” chỉ để xem trước, chưa đặt hàng được. '
@@ -3416,7 +3498,7 @@ async function shopPage(env, url, opts = {}) {
     __HOME_EXTRA__: (!opts.admin && !product && category === 'all') ? homeExtraHtml() : '',
     __INITIAL_JSON__: JSON.stringify({
       category: opts.admin ? 'all' : category,
-      product_id: product ? product.id : null,
+      product_id: product ? product.id : null, demo_mode: !!info.demo_mode,
     }).replace(/</g, '\\u003c'),
     __SHOP_NAME__: escHtml(shop),
     __LOGO_HTML__: logoHtml(info),
@@ -3452,7 +3534,7 @@ const INFO_PAGES = {
     title: 'Hướng dẫn mua hàng',
     desc: 'Cách chọn phụ kiện, thêm vào giỏ, đặt hàng và tra cứu đơn trên web.',
     body: (info) => '<ol>'
-      + '<li><strong>Chọn sản phẩm:</strong> xem theo <a href="/">danh mục phụ kiện</a> (bật lửa, gạt tàn, hộp đựng, tẩu, giấy cuốn…), dùng ô tìm kiếm, lọc còn hàng và sắp xếp theo giá. Giá từng sản phẩm hiện trực tiếp trên web.</li>'
+      + '<li><strong>Chọn sản phẩm:</strong> xem theo <a href="/">danh mục phụ kiện</a> (bật lửa, gạt tàn, hộp đựng, tẩu, giấy cuốn / máy cuốn…), dùng ô tìm kiếm, lọc còn hàng và sắp xếp theo giá. Giá từng sản phẩm hiện trực tiếp trên web.</li>'
       + '<li><strong>Thêm vào giỏ:</strong> bấm "Thêm vào giỏ" hoặc mở "Chi tiết" để chọn số lượng. Giỏ hàng được lưu trên trình duyệt của bạn.</li>'
       + '<li><strong>Đặt hàng:</strong> mở giỏ hàng, nhập họ tên, số điện thoại, địa chỉ giao hàng và xác nhận đã đủ 18 tuổi, rồi bấm "Đặt hàng".</li>'
       + '<li><strong>Nhận mã đơn:</strong> web hiện mã đơn ngay sau khi đặt thành công. Giữ mã này để <a href="/tra-cuu-don">tra cứu trạng thái đơn</a> bằng mã đơn + số điện thoại.</li>'
@@ -3509,8 +3591,7 @@ const INFO_PAGES = {
     title: 'Câu hỏi thường gặp',
     desc: 'Giải đáp về đặt hàng, giá, tra cứu đơn, độ tuổi và sản phẩm phụ kiện.',
     body: (info) => '<h2>Giá trên web đã gồm phí giao chưa?</h2>'
-      + '<p>Giá sản phẩm hiện trực tiếp trên web. Tổng tiền trong giỏ chưa gồm phí giao hàng; '
-      + 'shop thông báo phí giao khi liên hệ xác nhận đơn.</p>'
+      + '<p>Giá sản phẩm hiện trực tiếp trên web và đã gồm phí ship 20.000đ/sản phẩm.</p>'
       + '<h2>Đặt hàng xong thì theo dõi đơn thế nào?</h2>'
       + '<p>Dùng mã đơn hiện sau khi đặt thành công và số điện thoại đã nhập tại trang '
       + '<a href="/tra-cuu-don">Tra cứu đơn hàng</a>.</p>'
@@ -3685,7 +3766,7 @@ async function lookupPage(env, url) {
 async function sitemap(env, url) {
   const origin = url.origin;
   const { results } = await env.DB.prepare(
-    "SELECT id, name, updated_at FROM products WHERE active = 1 AND status = 'selling' AND is_sample = 0 AND price IS NOT NULL AND stock > 0 ORDER BY sort ASC, id ASC LIMIT 1000"
+    "SELECT id, name, updated_at FROM products WHERE active = 1 AND status = 'selling' AND is_sample = 0 AND price IS NOT NULL AND image_key IS NOT NULL AND image_key != '' ORDER BY COALESCE(sold_1688,-1) DESC, COALESCE(rating,-1) DESC, sort ASC, id ASC LIMIT 1000"
   ).all();
   const urls = [
     { loc: origin + '/', freq: 'daily', pri: '1.0' },
@@ -3705,7 +3786,7 @@ async function sitemap(env, url) {
   return new Response(body, {
     headers: {
       'Content-Type': 'application/xml; charset=utf-8',
-      'Cache-Control': 'public, max-age=3600, s-maxage=3600',
+      'Cache-Control': 'public, max-age=300, s-maxage=300',
       ...SECURITY_HEADERS,
     },
   });
@@ -3722,6 +3803,10 @@ function notFoundPage(url) {
     headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', ...SECURITY_HEADERS },
   });
 }
+
+
+
+
 
 // ---------- router ----------
 export default {
